@@ -1,9 +1,11 @@
-const CACHE = 'solemar-gestao-v1';
+const CACHE = 'solemar-gestao-v2';
 const ARQUIVOS = [
   './',
   'index.html',
   'style.css',
   'app.js',
+  'relatorio.js',
+  'lib/jspdf.umd.min.js',
   'manifest.json',
   'icons/logo.png',
   'icons/favicon.png',

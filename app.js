@@ -17,6 +17,7 @@ const ic = {
   mais: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
   desfazer: '<svg viewBox="0 0 24 24"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-15-6.7L3 13"/></svg>',
   gota: '<svg viewBox="0 0 24 24"><path d="M12 3s6 6.6 6 11a6 6 0 0 1-12 0c0-4.4 6-11 6-11z"/></svg>',
+  doc: '<svg viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h5"/></svg>',
   vento: '<svg viewBox="0 0 24 24"><path d="M3 8h11a3 3 0 1 0-3-3M3 12h16a3 3 0 1 1-3 3M3 16h7"/></svg>'
 };
 
@@ -36,6 +37,8 @@ const PADRAO = {
     { nome: 'Lavagem grande + aspiração', valor: 0 }
   ],
   contatos: [],
+  config: { fechamento: '18:00' },
+  relEnviados: [],
   catSaida: ['Produtos', 'Aluguel', 'Energia', 'Água', 'Internet', 'Funcionário', 'Equipamento', 'Marketing', 'Retirada', 'Outros']
 };
 
@@ -48,6 +51,7 @@ const z = n => String(n).padStart(2, '0');
 const iso = d => `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}`;
 const deISO = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
 const hoje = () => iso(new Date());
+const agoraHM = () => { const d = new Date(); return `${z(d.getHours())}:${z(d.getMinutes())}`; };
 const ordem = (a, b) => (a.data + (a.hora || '99')).localeCompare(b.data + (b.hora || '99'));
 const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
 const dataLonga = d => cap(d.toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' }));
@@ -109,7 +113,8 @@ function sincronizar(a) {
       servico: a.servico,
       valor: a.valor,
       pagamento: a.pagamento,
-      agendamentoId: a.id
+      agendamentoId: a.id,
+      hora: a.hora || (i >= 0 ? db.lancamentos[i].hora : agoraHM())
     };
     if (i >= 0) db.lancamentos[i] = l; else db.lancamentos.push(l);
   } else if (i >= 0) {
@@ -155,8 +160,10 @@ function vInicio() {
   const prox = db.agendamentos.filter(a => a.data > hoje() && a.status === 'agendado').sort(ordem).slice(0, 5);
   const pct = t.e + t.s ? (t.e / (t.e + t.s)) * 100 : 0;
 
+  const fimExp = agoraHM() >= (db.config?.fechamento || '18:00') && !db.relEnviados.includes(hoje()) && doMes(mes).some(l => l.data === hoje());
   return `
     <section class="hero"><p class="sub">${dataLonga(agora)}</p><h1>${saud}!</h1></section>
+    ${fimExp ? `<button class="aviso-rel" data-acao="relatorio" data-dia="${hoje()}">${ic.doc}<div><strong>Fim do expediente</strong><span>Envie o relatório de hoje pelo WhatsApp</span></div>${ic.dir}</button>` : ''}
     <div class="stats">
       <div class="stat"><span>Lavagens hoje</span><strong>${lavHoje}</strong><small>${pend ? `${pend} na agenda a fazer` : ativos.length ? 'Agenda concluída' : 'Agenda livre'}</small></div>
       <div class="stat ent"><span>Recebido hoje</span><strong>${brl(recHoje)}</strong><small>Entradas do dia</small></div>
@@ -179,6 +186,7 @@ function vInicio() {
       <button data-acao="nova-ent">${ic.up}Lançar entrada</button>
       <button data-acao="nova-sai">${ic.down}Lançar gasto</button>
     </div>
+    <button class="btn cheio rel-btn" data-acao="relatorio" data-dia="${hoje()}">${ic.doc} Relatório do dia</button>
     <h2 class="titulo">Hoje <button data-acao="ir" data-view="agenda">Ver agenda</button></h2>
     ${lista.length ? `<div class="lista">${lista.map(a => cardAg(a)).join('')}</div>
       <button class="btn zap cheio" style="margin-top:10px" data-acao="enviar-dia" data-dia="${hoje()}">${ic.zap} Enviar agenda de hoje</button>` : vazio('Nenhum carro agendado para hoje.', 'novo-ag', 'Agendar')}
@@ -344,6 +352,14 @@ function vAjustes() {
       </div>`).join('') : '<p>Nenhum gasto fixo cadastrado.</p>'}
     </div>
 
+    <h2 class="titulo">Relatório diário</h2>
+    <div class="painel">
+      <div class="painel-item">
+        <div><strong>Fim do expediente</strong><span>A partir deste horário o app lembra de enviar o relatório</span></div>
+        <input type="time" class="hora-in" data-acao-change="fechamento" value="${esc(db.config?.fechamento || '18:00')}">
+      </div>
+    </div>
+
     <h2 class="titulo">Contatos para envio <button data-acao="novo-contato">+ Adicionar</button></h2>
     <div class="painel">
       ${db.contatos.length ? db.contatos.map((c, i) => `<div class="painel-item">
@@ -354,7 +370,7 @@ function vAjustes() {
         </div>
       </div>`).join('') : '<p>Nenhum contato salvo.</p>'}
     </div>
-    <p class="dica">Pessoas que recebem a agenda do dia pelo WhatsApp, como funcionários ou sócio.</p>
+    <p class="dica">Pessoas que recebem a agenda e o relatório do dia pelo WhatsApp, como o dono ou sócio.</p>
 
     <h2 class="titulo">Backup</h2>
     <div class="painel">
@@ -554,7 +570,7 @@ function formLanc(l, tipo) {
     const d = Object.fromEntries(new FormData(f));
     const v = num(d.valor);
     if (!v) { toast('Informe o valor'); return; }
-    const novo = { ...l, id: l.id || uid(), tipo: d.tipo, valor: v, descricao: d.descricao.trim(), categoria: d.categoria, data: d.data, pagamento: d.pagamento };
+    const novo = { ...l, id: l.id || uid(), hora: l.hora || agoraHM(), tipo: d.tipo, valor: v, descricao: d.descricao.trim(), categoria: d.categoria, data: d.data, pagamento: d.pagamento };
     const i = db.lancamentos.findIndex(x => x.id === novo.id);
     if (i >= 0) db.lancamentos[i] = novo; else db.lancamentos.push(novo);
     salvar();
@@ -590,6 +606,7 @@ function formLavagem(i) {
     db.lancamentos.push({
       id: uid(),
       data: hoje(),
+      hora: agoraHM(),
       tipo: 'entrada',
       categoria: 'Serviço',
       descricao: [s.nome, d.veiculo.trim()].filter(Boolean).join(' · '),
@@ -796,6 +813,7 @@ const acoes = {
   ir: el => ir(el.dataset.view),
   'novo-ag': el => formAg(null, el.dataset.dia),
   lavagem: el => formLavagem(Number(el.dataset.i)),
+  relatorio: el => formRelatorio(el.dataset.dia || hoje()),
   'ver-ag': el => verAg(el.dataset.id),
   'editar-ag': el => formAg(db.agendamentos.find(a => a.id === el.dataset.id)),
   concluir: el => mudarStatus(el.dataset.id, 'concluido', 'Concluído e lançado no caixa'),
@@ -895,6 +913,14 @@ $('#fab').addEventListener('click', () => {
 $('#arquivo-backup').addEventListener('change', e => {
   if (e.target.files[0]) importar(e.target.files[0]);
   e.target.value = '';
+});
+
+document.addEventListener('change', e => {
+  if (e.target.dataset.acaoChange === 'fechamento' && e.target.value) {
+    db.config = { ...db.config, fechamento: e.target.value };
+    salvar();
+    toast('Horário salvo');
+  }
 });
 
 document.addEventListener('keydown', e => { if (e.key === 'Escape') fechar(); });

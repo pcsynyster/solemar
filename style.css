@@ -351,3 +351,16 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 
 .status-pick.pag { grid-template-columns: repeat(2, 1fr); }
 .status-pick.pag input:checked + span { color: var(--azul); border-color: var(--azul); background: rgba(1,163,239,.1); }
+
+.aviso-rel {
+  width: 100%; display: flex; align-items: center; gap: 12px; text-align: left;
+  margin: -4px 0 16px; padding: 14px; border-radius: var(--raio);
+  background: rgba(129,205,1,.1); border: 1px solid rgba(129,205,1,.35); color: var(--sol);
+}
+.aviso-rel div { flex: 1; display: flex; flex-direction: column; gap: 2px; }
+.aviso-rel strong { color: var(--txt); font-size: 15px; }
+.aviso-rel span { color: var(--sub); font-size: 13px; }
+.rel-btn { margin-top: 10px; color: var(--azul); }
+.hora-in { background: var(--card-2); border: 1px solid var(--borda); border-radius: 10px; padding: 8px 10px; color: var(--txt); color-scheme: dark; }
+.formato-pick { grid-template-columns: 1fr 1fr; }
+.formato-pick span { display: flex !important; align-items: center; justify-content: center; gap: 8px; }
