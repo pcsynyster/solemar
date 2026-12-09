@@ -36,8 +36,14 @@ function dadosDia(d) {
   lav.forEach(l => {
     const k = l.servico || l.descricao || 'Serviço';
     porServ[k] = porServ[k] || { n: 0, v: 0 };
-    porServ[k].n++; porServ[k].v += l.valor;
+    porServ[k].n++; porServ[k].v += l.valor - somaAd(l);
   });
+  const porAd = {};
+  ent.forEach(l => (l.adicionais || []).forEach(a => {
+    const k = a.descricao || 'Adicional';
+    porAd[k] = porAd[k] || { n: 0, v: 0 };
+    porAd[k].n++; porAd[k].v += a.valor;
+  }));
   const porPag = {};
   ent.forEach(l => {
     const k = l.pagamento || 'Não informado';
@@ -45,15 +51,13 @@ function dadosDia(d) {
     porPag[k].n++; porPag[k].v += l.valor;
   });
 
-  const agenda = doDia(d);
   const mes = totais(db.lancamentos.filter(l => l.data.startsWith(d.slice(0, 7)) && l.data <= d));
 
   return {
-    d, ent, sai, lav, t, mes, agenda,
+    d, ent, sai, lav, t, mes,
+    porAd: Object.entries(porAd).sort((a, b) => b[1].v - a[1].v),
     porServ: Object.entries(porServ).sort((a, b) => b[1].n - a[1].n),
-    porPag: Object.entries(porPag).sort((a, b) => b[1].v - a[1].v),
-    pendentes: agenda.filter(a => a.status === 'agendado'),
-    cancelados: agenda.filter(a => a.status === 'cancelado')
+    porPag: Object.entries(porPag).sort((a, b) => b[1].v - a[1].v)
   };
 }
 
@@ -69,6 +73,11 @@ function textoRelatorio(r, obs) {
     r.porServ.forEach(([k, o]) => L.push(`${k}: ${o.n}x - ${brl(o.v)}`));
     L.push('');
   }
+  if (r.porAd.length) {
+    L.push('*Adicionais*');
+    r.porAd.forEach(([k, o]) => L.push(`${k}: ${o.n}x - ${brl(o.v)}`));
+    L.push('');
+  }
   if (r.porPag.length) {
     L.push('*Formas de pagamento*');
     r.porPag.forEach(([k, o]) => L.push(`${k}: ${brl(o.v)}`));
@@ -77,11 +86,6 @@ function textoRelatorio(r, obs) {
   if (r.sai.length) {
     L.push('*Saídas*');
     r.sai.forEach(l => L.push(`${l.descricao || l.categoria}: ${brl(l.valor)}`));
-    L.push('');
-  }
-  if (r.pendentes.length) {
-    L.push('*Ficaram pendentes na agenda*');
-    r.pendentes.forEach(a => L.push(`${a.hora || '--:--'} ${a.cliente} - ${a.servico}`));
     L.push('');
   }
   if (obs) L.push('*Observações*', obs, '');
@@ -217,9 +221,18 @@ function gerarPDF(r, obs) {
     tabela(
       [{ t: 'Serviço', w: CW - 70 }, { t: 'Qtd.', w: 25, dir: true }, { t: 'Total', w: 45, dir: true, negrito: true }],
       r.porServ.map(([k, o]) => [k, `${o.n}`, reais(o.v)]),
-      [`Total · ${r.lav.length} lavagem(ns)`, reais(r.lav.reduce((s, l) => s + l.valor, 0))]
+      [`Total · ${r.lav.length} lavagem(ns)`, reais(r.porServ.reduce((s, [, o]) => s + o.v, 0))]
     );
   } else vazio('Nenhuma lavagem registrada neste dia.');
+
+  if (r.porAd.length) {
+    secao('Adicionais');
+    tabela(
+      [{ t: 'Adicional', w: CW - 70 }, { t: 'Qtd.', w: 25, dir: true }, { t: 'Total', w: 45, dir: true, negrito: true, cor: [70, 130, 0] }],
+      r.porAd.map(([k, o]) => [k, `${o.n}`, reais(o.v)]),
+      ['Total de adicionais', reais(r.porAd.reduce((s, [, o]) => s + o.v, 0)), [70, 130, 0]]
+    );
+  }
 
   secao('Formas de pagamento');
   if (r.porPag.length) {
@@ -232,8 +245,14 @@ function gerarPDF(r, obs) {
   secao('Entradas do dia');
   if (r.ent.length) {
     tabela(
-      [{ t: 'Hora', w: 18 }, { t: 'Descrição', w: CW - 120 }, { t: 'Cliente', w: 34 }, { t: 'Pagamento', w: 32 }, { t: 'Valor', w: 36, dir: true, negrito: true, cor: [0, 150, 70] }],
-      r.ent.map(l => [l.hora || '--:--', l.descricao || l.categoria, l.cliente || '-', l.pagamento || '-', reais(l.valor)]),
+      [{ t: 'Hora', w: 15 }, { t: 'Serviço', w: CW - 121 }, { t: 'Veículo / Placa', w: 52 }, { t: 'Pagamento', w: 28 }, { t: 'Valor', w: 26, dir: true, negrito: true, cor: [0, 150, 70] }],
+      r.ent.map(l => [
+        l.hora || '--:--',
+        l.servico ? l.servico + (l.adicionais || []).map(a => ' + ' + a.descricao).join('') : (l.descricao || l.categoria),
+        [l.veiculo, l.placa].filter(Boolean).join(' · ') || '-',
+        (l.pagamento || '-').replace('Cartão de ', ''),
+        reais(l.valor)
+      ]),
       ['Total de entradas', reais(r.t.e), [0, 150, 70]]
     );
   } else vazio('Nenhuma entrada neste dia.');
@@ -246,14 +265,6 @@ function gerarPDF(r, obs) {
       ['Total de saídas', reais(r.t.s), COR.coral]
     );
   } else vazio('Nenhuma saída neste dia.');
-
-  if (r.agenda.length) {
-    secao('Agenda do dia');
-    tabela(
-      [{ t: 'Hora', w: 18 }, { t: 'Cliente', w: 44 }, { t: 'Serviço', w: CW - 128 }, { t: 'Situação', w: 30 }, { t: 'Valor', w: 36, dir: true }],
-      r.agenda.map(a => [a.hora || '--:--', a.cliente, a.servico, ROT[a.status], reais(a.valor)])
-    );
-  }
 
   if (obs) {
     secao('Observações');

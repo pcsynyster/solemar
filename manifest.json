@@ -1,7 +1,7 @@
 {
   "name": "Lava-Rápido Sol & Mar - Gestão",
   "short_name": "Sol & Mar",
-  "description": "Agenda e controle de caixa do Lava-Rápido Sol & Mar",
+  "description": "Lavagens e controle de caixa do Lava-Rápido Sol & Mar",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

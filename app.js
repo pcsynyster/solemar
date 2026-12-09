@@ -2,7 +2,6 @@ const KEY = 'solemar-gestao-v1';
 const NOME = 'Lava-Rápido Sol & Mar';
 
 const ic = {
-  cal: '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>',
   up: '<svg viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></svg>',
   down: '<svg viewBox="0 0 24 24"><path d="M12 5v14M19 12l-7 7-7-7"/></svg>',
   esq: '<svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg>',
@@ -21,13 +20,10 @@ const ic = {
   vento: '<svg viewBox="0 0 24 24"><path d="M3 8h11a3 3 0 1 0-3-3M3 12h16a3 3 0 1 1-3 3M3 16h7"/></svg>'
 };
 
-const ROT = { agendado: 'Agendado', concluido: 'Concluído', cancelado: 'Cancelado' };
 const PAGAMENTOS = ['Pix', 'Dinheiro', 'Cartão de débito', 'Cartão de crédito', 'A receber'];
 const CAT_ENTRADA = ['Serviço', 'Venda de produto', 'Outros'];
-const DS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 
 const PADRAO = {
-  agendamentos: [],
   lancamentos: [],
   fixos: [],
   servicos: [
@@ -55,7 +51,6 @@ const agoraHM = () => { const d = new Date(); return `${z(d.getHours())}:${z(d.g
 const ordem = (a, b) => (a.data + (a.hora || '99')).localeCompare(b.data + (b.hora || '99'));
 const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
 const dataLonga = d => cap(d.toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' }));
-const diaCurto = s => { const d = deISO(s); return `${DS[d.getDay()]}, ${z(d.getDate())}/${z(d.getMonth() + 1)}`; };
 const dataBR = s => s.split('-').reverse().join('/');
 const waNum = t => { const n = String(t || '').replace(/\D/g, ''); return n.length <= 11 ? '55' + n : n; };
 const nomeMes = m => deISO(m + '-01').toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
@@ -86,8 +81,6 @@ let db = carregar();
 
 const ui = {
   view: sessionStorage.getItem('solemar-view') || 'inicio',
-  agMes: hoje().slice(0, 7),
-  dia: hoje(),
   mes: hoje().slice(0, 7),
   filtro: 'todos'
 };
@@ -100,45 +93,24 @@ function toast(msg) {
   toast.t = setTimeout(() => t.classList.remove('on'), 2200);
 }
 
-function sincronizar(a) {
-  const i = db.lancamentos.findIndex(l => l.agendamentoId === a.id);
-  if (a.status === 'concluido') {
-    const l = {
-      id: i >= 0 ? db.lancamentos[i].id : uid(),
-      data: a.data,
-      tipo: 'entrada',
-      categoria: 'Serviço',
-      descricao: [a.servico, a.veiculo].filter(Boolean).join(' · '),
-      cliente: a.cliente,
-      servico: a.servico,
-      valor: a.valor,
-      pagamento: a.pagamento,
-      agendamentoId: a.id,
-      hora: a.hora || (i >= 0 ? db.lancamentos[i].hora : agoraHM())
-    };
-    if (i >= 0) db.lancamentos[i] = l; else db.lancamentos.push(l);
-  } else if (i >= 0) {
-    db.lancamentos.splice(i, 1);
-  }
-}
-
+const somaAd = l => (l.adicionais || []).reduce((t, a) => t + a.valor, 0);
 const doMes = m => db.lancamentos.filter(l => l.data.startsWith(m));
-const doDia = d => db.agendamentos.filter(a => a.data === d).sort(ordem);
 function totais(lista) {
   let e = 0, s = 0;
   lista.forEach(l => l.tipo === 'entrada' ? e += l.valor : s += l.valor);
   return { e, s, saldo: e - s };
 }
 
-function cardAg(a, comData) {
-  return `<button class="ag st-${a.status}" data-acao="ver-ag" data-id="${a.id}">
-    <div class="ag-hora"><strong>${esc(a.hora || '--:--')}</strong>${comData ? `<small>${diaCurto(a.data)}</small>` : ''}</div>
+function cardLav(l) {
+  const ad = l.adicionais || [];
+  return `<button class="ag lav" data-acao="ver-lanc" data-id="${l.id}">
+    <div class="ag-hora"><strong>${esc(l.hora || '--:--')}</strong></div>
     <div class="ag-info">
-      <strong>${esc(a.cliente || 'Cliente')}</strong>
-      <span>${esc(a.veiculo || 'Veículo não informado')}</span>
-      <span class="serv">${esc(a.servico || '')}</span>
+      <strong>${esc(l.servico || l.descricao)}</strong>
+      ${l.veiculo || l.placa || l.cliente ? `<span>${esc([l.veiculo, l.placa, l.cliente].filter(Boolean).join(' · '))}</span>` : ''}
+      ${ad.length ? `<span class="serv">+ ${esc(ad.map(a => a.descricao).join(', '))}</span>` : ''}
     </div>
-    <div class="ag-dir"><strong>${brl(a.valor)}</strong><span class="badge">${ROT[a.status]}</span></div>
+    <div class="ag-dir"><strong>${brl(l.valor)}</strong><span class="badge ok">${esc(l.pagamento || '')}</span></div>
   </button>`;
 }
 
@@ -151,13 +123,11 @@ function vInicio() {
   const saud = h < 12 ? 'Bom dia' : h < 18 ? 'Boa tarde' : 'Boa noite';
   const mes = hoje().slice(0, 7);
   const t = totais(doMes(mes));
-  const lista = doDia(hoje());
-  const ativos = lista.filter(a => a.status !== 'cancelado');
-  const pend = lista.filter(a => a.status === 'agendado').length;
   const recHoje = doMes(mes).filter(l => l.data === hoje() && l.tipo === 'entrada').reduce((s, l) => s + l.valor, 0);
-  const lavHoje = doMes(mes).filter(l => l.data === hoje() && l.tipo === 'entrada' && l.categoria === 'Serviço').length;
+  const lavs = doMes(mes).filter(l => l.data === hoje() && l.tipo === 'entrada' && l.categoria === 'Serviço').sort((a, b) => (b.hora || '').localeCompare(a.hora || ''));
+  const lavHoje = lavs.length;
+  const adHoje = lavs.reduce((s, l) => s + somaAd(l), 0);
   const semPreco = db.servicos.some(s => !s.valor);
-  const prox = db.agendamentos.filter(a => a.data > hoje() && a.status === 'agendado').sort(ordem).slice(0, 5);
   const pct = t.e + t.s ? (t.e / (t.e + t.s)) * 100 : 0;
 
   const fimExp = agoraHM() >= (db.config?.fechamento || '18:00') && !db.relEnviados.includes(hoje()) && doMes(mes).some(l => l.data === hoje());
@@ -165,7 +135,7 @@ function vInicio() {
     <section class="hero"><p class="sub">${dataLonga(agora)}</p><h1>${saud}!</h1></section>
     ${fimExp ? `<button class="aviso-rel" data-acao="relatorio" data-dia="${hoje()}">${ic.doc}<div><strong>Fim do expediente</strong><span>Envie o relatório de hoje pelo WhatsApp</span></div>${ic.dir}</button>` : ''}
     <div class="stats">
-      <div class="stat"><span>Lavagens hoje</span><strong>${lavHoje}</strong><small>${pend ? `${pend} na agenda a fazer` : ativos.length ? 'Agenda concluída' : 'Agenda livre'}</small></div>
+      <div class="stat"><span>Lavagens hoje</span><strong>${lavHoje}</strong><small>${adHoje ? `${brl(adHoje)} em adicionais` : 'Carros lavados'}</small></div>
       <div class="stat ent"><span>Recebido hoje</span><strong>${brl(recHoje)}</strong><small>Entradas do dia</small></div>
     </div>
     <div class="saldo-card">
@@ -180,62 +150,14 @@ function vInicio() {
       <strong>${esc(s.nome)}</strong>
       <span>${s.valor ? brl(s.valor) : 'Sem preço'}</span>
     </button>`).join('')}</div>
-    <p class="dica">Toque no serviço quando o carro chegar sem agendamento. Entra direto no caixa.</p>
-    <div class="atalhos">
-      <button data-acao="novo-ag">${ic.cal}Novo agendamento</button>
+    <p class="dica">Toque no serviço quando o carro chegar. Dá para somar adicionais, como lavar a caçamba.</p>
+    <div class="atalhos dois">
       <button data-acao="nova-ent">${ic.up}Lançar entrada</button>
       <button data-acao="nova-sai">${ic.down}Lançar gasto</button>
     </div>
     <button class="btn cheio rel-btn" data-acao="relatorio" data-dia="${hoje()}">${ic.doc} Relatório do dia</button>
-    <h2 class="titulo">Hoje <button data-acao="ir" data-view="agenda">Ver agenda</button></h2>
-    ${lista.length ? `<div class="lista">${lista.map(a => cardAg(a)).join('')}</div>
-      <button class="btn zap cheio" style="margin-top:10px" data-acao="enviar-dia" data-dia="${hoje()}">${ic.zap} Enviar agenda de hoje</button>` : vazio('Nenhum carro agendado para hoje.', 'novo-ag', 'Agendar')}
-    ${prox.length ? `<h2 class="titulo">Próximos</h2><div class="lista">${prox.map(a => cardAg(a, true)).join('')}</div>` : ''}
-  `;
-}
-
-function vAgenda() {
-  const [y, m] = ui.agMes.split('-').map(Number);
-  const qtdDias = new Date(y, m, 0).getDate();
-  const offset = (new Date(y, m - 1, 1).getDay() + 6) % 7;
-  const doMesAg = db.agendamentos.filter(a => a.data.startsWith(ui.agMes) && a.status !== 'cancelado');
-  const previsto = doMesAg.reduce((s, a) => s + a.valor, 0);
-  const feito = doMesAg.filter(a => a.status === 'concluido').reduce((s, a) => s + a.valor, 0);
-
-  let celulas = '<span class="cal-vazio"></span>'.repeat(offset);
-  for (let d = 1; d <= qtdDias; d++) {
-    const k = `${ui.agMes}-${z(d)}`;
-    const ags = doMesAg.filter(a => a.data === k);
-    const pend = ags.some(a => a.status === 'agendado');
-    celulas += `<button class="cal-dia ${k === ui.dia ? 'sel' : ''} ${k === hoje() ? 'hoje' : ''} ${k < hoje() ? 'passado' : ''}" data-acao="dia" data-dia="${k}">
-      <strong>${d}</strong>${ags.length ? `<i class="${pend ? 'pend' : 'ok'}">${ags.length}</i>` : ''}</button>`;
-  }
-
-  const lista = ui.dia.startsWith(ui.agMes) ? doDia(ui.dia) : [];
-  const corpo = ui.dia.startsWith(ui.agMes)
-    ? `<h2 class="titulo">${dataLonga(deISO(ui.dia))}</h2>
-      ${lista.length ? `<div class="lista">${lista.map(a => cardAg(a)).join('')}</div>
-        <button class="btn zap cheio" style="margin-top:10px" data-acao="enviar-dia" data-dia="${ui.dia}">${ic.zap} Enviar agenda do dia</button>` : vazio('Dia livre. Nenhum agendamento.', 'novo-ag', 'Agendar neste dia', `data-dia="${ui.dia}"`)}`
-    : '';
-
-  return `
-    <div class="nav-periodo">
-      <button class="seta" data-acao="agmes" data-n="-1" aria-label="Mês anterior">${ic.esq}</button>
-      <strong>${cap(nomeMes(ui.agMes))}</strong>
-      <button class="seta" data-acao="agmes" data-n="1" aria-label="Próximo mês">${ic.dir}</button>
-    </div>
-    ${ui.agMes === hoje().slice(0, 7) ? '' : '<button class="link-hoje" data-acao="agmes-hoje">Voltar para hoje</button>'}
-    <div class="cal">
-      <div class="cal-sem">${['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'].map(d => `<span>${d}</span>`).join('')}</div>
-      <div class="cal-grade">${celulas}</div>
-      <div class="cal-leg"><span><i class="pend"></i>Com serviço a fazer</span><span><i class="ok"></i>Tudo concluído</span></div>
-    </div>
-    <div class="resumo" style="margin-top:10px">
-      <div><span>Carros no mês</span><strong>${doMesAg.length}</strong></div>
-      <div><span>Previsto</span><strong>${brl(previsto)}</strong></div>
-      <div><span>Já feito</span><strong style="color:var(--verde)">${brl(feito)}</strong></div>
-    </div>
-    ${corpo}
+    <h2 class="titulo">Lavagens de hoje</h2>
+    ${lavs.length ? `<div class="lista">${lavs.map(cardLav).join('')}</div>` : vazio('Nenhuma lavagem lançada hoje.')}
   `;
 }
 
@@ -262,13 +184,20 @@ function vFinanceiro() {
   lista.filter(l => l.tipo === 'entrada' && l.categoria === 'Serviço').forEach(l => {
     const k = l.servico || l.descricao || 'Serviço';
     ps[k] = ps[k] || { n: 0, v: 0 };
-    ps[k].n++; ps[k].v += l.valor;
+    ps[k].n++; ps[k].v += l.valor - somaAd(l);
   });
+  const pa = {};
+  lista.filter(l => l.tipo === 'entrada').forEach(l => (l.adicionais || []).forEach(a => {
+    const k = a.descricao || 'Adicional';
+    pa[k] = pa[k] || { n: 0, v: 0 };
+    pa[k].n++; pa[k].v += a.valor;
+  }));
+  const porAd = Object.entries(pa).sort((a, b) => b[1].v - a[1].v);
   const porServ = Object.entries(ps).sort((a, b) => b[1].n - a[1].n);
 
   const linhas = filtrada.map(l => `<tr data-acao="ver-lanc" data-id="${l.id}">
     <td class="data">${dataBR(l.data).slice(0, 5)}</td>
-    <td>${esc(l.descricao || l.categoria)}${l.agendamentoId ? '<span class="tag">Agenda</span>' : ''}${l.cliente ? `<br><small style="color:var(--sub)">${esc(l.cliente)}</small>` : ''}</td>
+    <td>${esc(l.descricao || l.categoria)}${(l.adicionais || []).length ? '<span class="tag">+ adicional</span>' : ''}${l.cliente ? `<br><small style="color:var(--sub)">${esc(l.cliente)}</small>` : ''}</td>
     <td>${esc(l.categoria)}</td>
     <td>${esc(l.pagamento || '-')}</td>
     <td class="num ${l.tipo === 'entrada' ? 'e' : 's'}">${l.tipo === 'entrada' ? '+' : '-'} ${brl(l.valor)}</td>
@@ -310,11 +239,13 @@ function vFinanceiro() {
       <tbody>${linhas}</tbody>
       <tfoot><tr><td colspan="4">Total (${filtrada.length})</td><td class="num ${ft.saldo < 0 ? 's' : 'e'}">${brl(ft.saldo)}</td></tr></tfoot>
     </table></div>
-    <p class="dica">Serviços concluídos na agenda entram aqui automaticamente. Toque numa linha para editar.</p>`
+    <p class="dica">As lavagens lançadas na tela inicial entram aqui automaticamente. Toque numa linha para editar.</p>`
       : vazio('Nenhum lançamento neste mês.')}
 
     ${porServ.length ? `<h2 class="titulo">Lavagens do mês</h2>
       <div class="cats">${porServ.map(([sv, o]) => `<div class="cat-linha"><span>${esc(sv)} <small style="color:var(--sub)">· ${o.n}x</small></span><b style="color:var(--verde)">${brl(o.v)}</b></div>`).join('')}</div>` : ''}
+    ${porAd.length ? `<h2 class="titulo">Adicionais do mês</h2>
+      <div class="cats">${porAd.map(([ad, o]) => `<div class="cat-linha"><span>${esc(ad)} <small style="color:var(--sub)">· ${o.n}x</small></span><b style="color:var(--sol)">${brl(o.v)}</b></div>`).join('')}</div>` : ''}
 
     ${cats.length ? `<h2 class="titulo">Para onde foi o dinheiro</h2>
       <div class="cats">${cats.map(([c, v]) => `<div>
@@ -325,7 +256,7 @@ function vFinanceiro() {
 }
 
 function vAjustes() {
-  const nAg = db.agendamentos.length, nL = db.lancamentos.length;
+  const nL = db.lancamentos.length;
   return `
     <section class="hero"><h1>Ajustes</h1></section>
 
@@ -339,7 +270,7 @@ function vAjustes() {
         </div>
       </div>`).join('') : '<p>Nenhum serviço cadastrado.</p>'}
     </div>
-    <p class="dica">Aparecem como sugestão ao agendar. Com preço sugerido, o valor já vem preenchido.</p>
+    <p class="dica">Aparecem como botões na tela inicial. Com preço definido, o valor já vem preenchido.</p>
 
     <h2 class="titulo">Gastos fixos <button data-acao="novo-fixo">+ Adicionar</button></h2>
     <div class="painel">
@@ -370,11 +301,11 @@ function vAjustes() {
         </div>
       </div>`).join('') : '<p>Nenhum contato salvo.</p>'}
     </div>
-    <p class="dica">Pessoas que recebem a agenda e o relatório do dia pelo WhatsApp, como o dono ou sócio.</p>
+    <p class="dica">Pessoas que recebem o relatório do dia pelo WhatsApp, como o dono ou sócio.</p>
 
     <h2 class="titulo">Backup</h2>
     <div class="painel">
-      <p>Os dados ficam salvos <b>neste aparelho</b> (${nAg} agendamento(s), ${nL} lançamento(s)). Faça um backup de vez em quando para não perder nada se trocar de celular ou limpar o navegador.</p>
+      <p>Os dados ficam salvos <b>neste aparelho</b> (${nL} lançamento(s)). Faça um backup de vez em quando para não perder nada se trocar de celular ou limpar o navegador.</p>
       <div style="padding:0 14px 14px" class="acoes-linha">
         <button class="btn" data-acao="exportar">${ic.baixar} Salvar backup</button>
         <button class="btn" data-acao="importar">${ic.subir} Restaurar</button>
@@ -391,7 +322,7 @@ function vAjustes() {
   `;
 }
 
-const VIEWS = { inicio: vInicio, agenda: vAgenda, financeiro: vFinanceiro, ajustes: vAjustes };
+const VIEWS = { inicio: vInicio, financeiro: vFinanceiro, ajustes: vAjustes };
 
 function render() {
   if (!VIEWS[ui.view]) ui.view = 'inicio';
@@ -399,7 +330,7 @@ function render() {
   const m = $('#main');
   m.innerHTML = VIEWS[ui.view]();
   m.style.animation = 'none'; m.offsetHeight; m.style.animation = '';
-  $('#fab').hidden = ui.view === 'ajustes';
+  $('#fab').hidden = ui.view !== 'financeiro';
   sessionStorage.setItem('solemar-view', ui.view);
 }
 
@@ -428,115 +359,14 @@ const opts = (lista, sel) => lista.map(o => `<option ${o === sel ? 'selected' : 
 
 function clientes() {
   const m = new Map();
-  [...db.agendamentos].sort(ordem).forEach(a => a.cliente && m.set(a.cliente.trim().toLowerCase(), a));
+  [...db.lancamentos].sort(ordem).forEach(l => l.cliente && m.set(l.cliente.trim().toLowerCase(), l.cliente.trim()));
   return [...m.values()];
 }
 
-function formAg(a, dataPadrao) {
-  const n = !a;
-  a = a || { data: dataPadrao || ui.dia || hoje(), hora: '', cliente: '', telefone: '', veiculo: '', servico: '', valor: 0, pagamento: 'Pix', status: 'agendado', obs: '' };
-  abrir(`${cab(n ? 'Novo agendamento' : 'Editar agendamento')}
-    <form class="form" id="f-ag">
-      <div class="linha2">
-        <div class="campo"><label>Dia</label><input type="date" name="data" value="${a.data}" required></div>
-        <div class="campo"><label>Horário</label><input type="time" name="hora" value="${esc(a.hora)}"></div>
-      </div>
-      <div class="campo"><label>Cliente</label><input name="cliente" list="dl-cli" value="${esc(a.cliente)}" placeholder="Nome do cliente" autocomplete="off" required></div>
-      <div class="campo"><label>WhatsApp</label><input name="telefone" type="tel" inputmode="tel" value="${esc(a.telefone)}" placeholder="(84) 9 0000-0000"></div>
-      <div class="campo"><label>Veículo</label><input name="veiculo" value="${esc(a.veiculo)}" placeholder="Ex: Onix prata"></div>
-      <div class="campo"><label>Serviço</label><input name="servico" list="dl-serv" value="${esc(a.servico)}" placeholder="Qual serviço" autocomplete="off" required></div>
-      <div class="linha2">
-        <div class="campo"><label>Valor</label><div class="valor-in"><span>R$</span><input name="valor" inputmode="decimal" value="${fmtNum(a.valor)}" placeholder="0,00"></div></div>
-        <div class="campo"><label>Pagamento</label><select name="pagamento">${opts(PAGAMENTOS, a.pagamento)}</select></div>
-      </div>
-      <div class="campo"><label>Situação</label>
-        <div class="status-pick">${Object.entries(ROT).map(([k, v]) => `<label><input type="radio" name="status" value="${k}" ${a.status === k ? 'checked' : ''}><span>${v}</span></label>`).join('')}</div>
-      </div>
-      <p class="aviso">Ao marcar como Concluído, o valor entra no caixa automaticamente.</p>
-      <div class="campo"><label>Observação</label><textarea name="obs" placeholder="Algum detalhe do carro ou do serviço">${esc(a.obs)}</textarea></div>
-      <button class="btn prim cheio" type="submit">${ic.check} ${n ? 'Agendar' : 'Salvar alterações'}</button>
-    </form>
-    <datalist id="dl-cli">${clientes().map(c => `<option value="${esc(c.cliente)}">`).join('')}</datalist>
-    <datalist id="dl-serv">${db.servicos.map(s => `<option value="${esc(s.nome)}">`).join('')}</datalist>`);
-
-  const f = $('#f-ag');
-  f.cliente.addEventListener('change', () => {
-    const c = clientes().find(x => x.cliente.trim().toLowerCase() === f.cliente.value.trim().toLowerCase());
-    if (!c) return;
-    if (!f.telefone.value) f.telefone.value = c.telefone || '';
-    if (!f.veiculo.value) f.veiculo.value = c.veiculo || '';
-  });
-  f.servico.addEventListener('change', () => {
-    const s = db.servicos.find(x => x.nome.toLowerCase() === f.servico.value.trim().toLowerCase());
-    if (s && s.valor && !num(f.valor.value)) f.valor.value = fmtNum(s.valor);
-  });
-  f.addEventListener('submit', e => {
-    e.preventDefault();
-    const d = Object.fromEntries(new FormData(f));
-    const novo = {
-      ...a,
-      id: a.id || uid(),
-      data: d.data,
-      hora: d.hora,
-      cliente: d.cliente.trim(),
-      telefone: d.telefone.trim(),
-      veiculo: d.veiculo.trim(),
-      servico: d.servico.trim(),
-      valor: num(d.valor),
-      pagamento: d.pagamento,
-      status: d.status,
-      obs: d.obs.trim()
-    };
-    const i = db.agendamentos.findIndex(x => x.id === novo.id);
-    if (i >= 0) db.agendamentos[i] = novo; else db.agendamentos.push(novo);
-    sincronizar(novo);
-    salvar();
-    fechar();
-    ui.dia = novo.data;
-    ui.agMes = novo.data.slice(0, 7);
-    render();
-    toast(n ? 'Agendado' : 'Alterações salvas');
-  });
-}
-
-function verAg(id) {
-  const a = db.agendamentos.find(x => x.id === id);
-  if (!a) return;
-  const tel = (a.telefone || '').replace(/\D/g, '');
-  abrir(`${cab(esc(a.cliente || 'Agendamento'))}
-    <div class="detalhe">
-      <div><span>Quando</span><b>${diaCurto(a.data)}${a.hora ? ' às ' + esc(a.hora) : ''}</b></div>
-      <div><span>Veículo</span><b>${esc(a.veiculo || '-')}</b></div>
-      <div><span>Serviço</span><b>${esc(a.servico || '-')}</b></div>
-      <div class="grande"><span>Valor</span><b>${brl(a.valor)}</b></div>
-      <div><span>Pagamento</span><b>${esc(a.pagamento)}</b></div>
-      <div><span>Situação</span><b><span class="badge ${a.status === 'concluido' ? 'ok' : ''}" ${a.status === 'cancelado' ? 'style="background:rgba(154,154,163,.15);color:var(--sub)"' : ''}>${ROT[a.status]}</span></b></div>
-      ${a.telefone ? `<div><span>WhatsApp</span><b>${esc(a.telefone)}</b></div>` : ''}
-      ${a.obs ? `<div><span>Obs.</span><b>${esc(a.obs)}</b></div>` : ''}
-    </div>
-    <div class="acoes-sheet">
-      ${a.status === 'agendado' ? `<button class="btn verde cheio" data-acao="concluir" data-id="${a.id}">${ic.check} Concluir e lançar no caixa</button>` : ''}
-      ${a.status === 'concluido' ? `<button class="btn cheio" data-acao="reabrir" data-id="${a.id}">${ic.desfazer} Voltar para agendado</button>` : ''}
-      ${tel ? `<button class="btn zap cheio" data-acao="zap" data-id="${a.id}">${ic.zap} Chamar no WhatsApp</button>` : ''}
-      <div class="duas">
-        <button class="btn" data-acao="editar-ag" data-id="${a.id}">${ic.edit} Editar</button>
-        ${a.status === 'cancelado'
-          ? `<button class="btn" data-acao="reabrir" data-id="${a.id}">${ic.desfazer} Reativar</button>`
-          : `<button class="btn" data-acao="cancelar-ag" data-id="${a.id}">${ic.x} Cancelar</button>`}
-      </div>
-      <button class="btn perigo cheio" data-acao="excluir-ag" data-id="${a.id}">${ic.lixo} Excluir agendamento</button>
-    </div>`);
-}
-
-function mudarStatus(id, status, msg) {
-  const a = db.agendamentos.find(x => x.id === id);
-  if (!a) return;
-  a.status = status;
-  sincronizar(a);
-  salvar();
-  fechar();
-  render();
-  toast(msg);
+function adicionaisUsados() {
+  const m = new Map();
+  [...db.lancamentos].sort(ordem).forEach(l => (l.adicionais || []).forEach(a => a.descricao && m.set(a.descricao.trim().toLowerCase(), a)));
+  return [...m.values()];
 }
 
 function formLanc(l, tipo) {
@@ -580,45 +410,96 @@ function formLanc(l, tipo) {
   });
 }
 
-function formLavagem(i) {
-  const s = db.servicos[i];
+function formLavagem(i, l) {
+  const n = !l;
+  const s = n ? db.servicos[i] : { nome: l.servico, valor: l.valor - somaAd(l) };
   if (!s) return;
+  const ads = n ? [] : (l.adicionais || []);
+  const pagSel = n ? PAGAMENTOS[0] : l.pagamento;
+  const linhaAd = (a = { descricao: '', valor: 0 }) => `<div class="ad-linha">
+      <input name="ad-desc" list="dl-ad" value="${esc(a.descricao)}" placeholder="Ex: Lavar caçamba" autocomplete="off">
+      <div class="valor-in"><span>R$</span><input name="ad-valor" inputmode="decimal" value="${fmtNum(a.valor)}" placeholder="0,00"></div>
+      <button type="button" class="icone-btn" data-ad-remover aria-label="Remover adicional">${ic.x}</button>
+    </div>`;
+
   abrir(`${cab(esc(s.nome))}
     <form class="form" id="f-lav">
-      <div class="campo"><label>Valor</label><div class="valor-in"><span>R$</span><input name="valor" inputmode="decimal" value="${fmtNum(s.valor)}" placeholder="0,00" required></div></div>
+      <div class="campo"><label>Valor da lavagem</label><div class="valor-in"><span>R$</span><input name="valor" inputmode="decimal" value="${fmtNum(s.valor)}" placeholder="0,00" required></div></div>
+      <div class="campo"><label>Adicionais</label>
+        <div id="ads">${ads.map(linhaAd).join('')}</div>
+        <button type="button" class="btn cheio ad-add" id="ad-add">${ic.mais} Adicional</button>
+      </div>
+      <div class="total-lav"><span>Total</span><strong id="lav-total">${brl(0)}</strong></div>
       <div class="campo"><label>Pagamento</label>
-        <div class="status-pick pag">${PAGAMENTOS.map((p, k) => `<label><input type="radio" name="pagamento" value="${esc(p)}" ${k === 0 ? 'checked' : ''}><span>${esc(p)}</span></label>`).join('')}</div>
+        <div class="status-pick pag">${PAGAMENTOS.map(p => `<label><input type="radio" name="pagamento" value="${esc(p)}" ${p === pagSel ? 'checked' : ''}><span>${esc(p)}</span></label>`).join('')}</div>
       </div>
       <div class="linha2">
-        <div class="campo"><label>Veículo (opcional)</label><input name="veiculo" placeholder="Ex: Gol branco"></div>
-        <div class="campo"><label>Cliente (opcional)</label><input name="cliente" list="dl-cli" placeholder="Nome" autocomplete="off"></div>
+        <div class="campo"><label>Veículo (opcional)</label><input name="veiculo" value="${esc(n ? '' : l.veiculo)}" placeholder="Ex: Gol branco"></div>
+        <div class="campo"><label>Placa (opcional)</label><input name="placa" class="placa-in" value="${esc(n ? '' : l.placa)}" placeholder="ABC1D23" maxlength="8" autocapitalize="characters" autocomplete="off"></div>
       </div>
-      <button class="btn verde cheio" type="submit">${ic.check} Lançar no caixa</button>
+      <div class="campo"><label>Cliente (opcional)</label><input name="cliente" list="dl-cli" value="${esc(n ? '' : l.cliente)}" placeholder="Nome" autocomplete="off"></div>
+      <button class="btn verde cheio" type="submit">${ic.check} ${n ? 'Lançar no caixa' : 'Salvar alterações'}</button>
+      ${n ? '' : `<button class="btn perigo cheio" type="button" data-acao="excluir-lanc" data-id="${l.id}">${ic.lixo} Excluir lavagem</button>`}
     </form>
-    <datalist id="dl-cli">${clientes().map(c => `<option value="${esc(c.cliente)}">`).join('')}</datalist>`);
+    <datalist id="dl-cli">${clientes().map(c => `<option value="${esc(c)}">`).join('')}</datalist>
+    <datalist id="dl-ad">${adicionaisUsados().map(a => `<option value="${esc(a.descricao)}">`).join('')}</datalist>`);
+
   const f = $('#f-lav');
-  if (!s.valor) setTimeout(() => f.valor.focus(), 320);
+  const box = $('#ads');
+  const lerAds = () => [...box.querySelectorAll('.ad-linha')]
+    .map(r => ({ descricao: r.querySelector('[name=ad-desc]').value.trim(), valor: num(r.querySelector('[name=ad-valor]').value) }))
+    .filter(a => a.descricao || a.valor);
+  const somar = () => { $('#lav-total').textContent = brl(num(f.valor.value) + lerAds().reduce((t, a) => t + a.valor, 0)); };
+
+  $('#ad-add').addEventListener('click', () => {
+    box.insertAdjacentHTML('beforeend', linhaAd());
+    box.lastElementChild.querySelector('[name=ad-desc]').focus();
+  });
+  box.addEventListener('click', e => {
+    const b = e.target.closest('[data-ad-remover]');
+    if (b) { b.closest('.ad-linha').remove(); somar(); }
+  });
+  box.addEventListener('change', e => {
+    if (e.target.name !== 'ad-desc') return;
+    const usado = adicionaisUsados().find(a => a.descricao.toLowerCase() === e.target.value.trim().toLowerCase());
+    const v = e.target.closest('.ad-linha').querySelector('[name=ad-valor]');
+    if (usado && !num(v.value)) { v.value = fmtNum(usado.valor); somar(); }
+  });
+  f.addEventListener('input', somar);
+  somar();
+  if (n && !s.valor) setTimeout(() => f.valor.focus(), 320);
+
   f.addEventListener('submit', e => {
     e.preventDefault();
-    const d = Object.fromEntries(new FormData(f));
-    const v = num(d.valor);
-    if (!v) { toast('Informe o valor'); return; }
-    db.lancamentos.push({
-      id: uid(),
-      data: hoje(),
-      hora: agoraHM(),
+    const base = num(f.valor.value);
+    const adicionais = lerAds().map(a => ({ descricao: a.descricao || 'Adicional', valor: a.valor }));
+    if (adicionais.some(a => !a.valor)) { toast('Informe o valor do adicional'); return; }
+    const total = base + adicionais.reduce((t, a) => t + a.valor, 0);
+    if (!total) { toast('Informe o valor'); return; }
+    const veiculo = f.veiculo.value.trim();
+    const placa = f.placa.value.trim().toUpperCase().replace(/[^A-Z0-9-]/g, '');
+    const novo = {
+      ...(l || {}),
+      id: n ? uid() : l.id,
+      data: n ? hoje() : l.data,
+      hora: n ? agoraHM() : l.hora,
       tipo: 'entrada',
       categoria: 'Serviço',
-      descricao: [s.nome, d.veiculo.trim()].filter(Boolean).join(' · '),
-      cliente: d.cliente.trim(),
       servico: s.nome,
-      valor: v,
-      pagamento: d.pagamento
-    });
+      descricao: [s.nome + adicionais.map(a => ' + ' + a.descricao).join(''), veiculo, placa].filter(Boolean).join(' · '),
+      veiculo,
+      placa,
+      cliente: f.cliente.value.trim(),
+      adicionais,
+      valor: total,
+      pagamento: f.pagamento.value
+    };
+    const k = db.lancamentos.findIndex(x => x.id === novo.id);
+    if (k >= 0) db.lancamentos[k] = novo; else db.lancamentos.push(novo);
     salvar();
     fechar();
     render();
-    toast('Lavagem lançada no caixa');
+    toast(n ? 'Lavagem lançada no caixa' : 'Lavagem atualizada');
   });
 }
 
@@ -679,74 +560,6 @@ function formServ(i) {
   });
 }
 
-function textoDia(d, comValor) {
-  const lista = doDia(d).filter(a => a.status !== 'cancelado');
-  const total = lista.reduce((s, a) => s + a.valor, 0);
-  const linhas = [`*Agenda ${NOME}*`, `*${dataLonga(deISO(d))}*`, ''];
-  lista.forEach(a => {
-    linhas.push(`*${a.hora || 'Sem horário'}* - ${a.cliente}`);
-    if (a.veiculo) linhas.push(`Veículo: ${a.veiculo}`);
-    linhas.push(`Serviço: ${a.servico}${comValor ? ' - ' + brl(a.valor) : ''}`);
-    if (a.obs) linhas.push(`Obs: ${a.obs}`);
-    if (a.status === 'concluido') linhas.push('_Concluído_');
-    linhas.push('');
-  });
-  linhas.push(`Total: ${lista.length} ${lista.length === 1 ? 'carro' : 'carros'}${comValor ? ' - ' + brl(total) : ''}`);
-  return linhas.join('\n');
-}
-
-function formEnviar(d) {
-  const qtd = doDia(d).filter(a => a.status !== 'cancelado').length;
-  if (!qtd) { toast('Nenhum agendamento neste dia'); return; }
-  const cs = db.contatos;
-  abrir(`${cab('Enviar agenda do dia')}
-    <form class="form" id="f-env">
-      <p class="aviso" style="margin:0">${dataLonga(deISO(d))} · ${qtd} ${qtd === 1 ? 'carro' : 'carros'}</p>
-      <div class="campo"><label>Enviar para</label>
-        <div class="contatos-pick">
-          ${cs.map((c, i) => `<label><input type="radio" name="dest" value="${i}" ${i === 0 ? 'checked' : ''}><span><strong>${esc(c.nome)}</strong><small>${esc(c.telefone)}</small></span></label>`).join('')}
-          <label><input type="radio" name="dest" value="novo" ${cs.length ? '' : 'checked'}><span><strong>Outra pessoa</strong><small>Digitar o número</small></span></label>
-        </div>
-      </div>
-      <div class="form" id="novo-dest" ${cs.length ? 'hidden' : ''}>
-        <div class="linha2">
-          <div class="campo"><label>Nome</label><input name="nome" placeholder="Ex: João"></div>
-          <div class="campo"><label>WhatsApp</label><input name="telefone" type="tel" inputmode="tel" placeholder="(84) 9 0000-0000"></div>
-        </div>
-        <label class="check"><input type="checkbox" name="salvar" checked><span>Salvar contato para as próximas vezes</span></label>
-      </div>
-      <label class="check"><input type="checkbox" name="valores" checked><span>Incluir valores dos serviços</span></label>
-      <div class="campo"><label>Prévia da mensagem</label><pre class="previa" id="previa"></pre></div>
-      <button class="btn zap cheio" type="submit">${ic.zap} Enviar pelo WhatsApp</button>
-    </form>`);
-
-  const f = $('#f-env');
-  const atualizar = () => {
-    $('#novo-dest').hidden = f.dest.value !== 'novo';
-    $('#previa').textContent = textoDia(d, f.valores.checked);
-  };
-  f.addEventListener('change', atualizar);
-  atualizar();
-  f.addEventListener('submit', e => {
-    e.preventDefault();
-    let tel;
-    if (f.dest.value === 'novo') {
-      const nome = f.nome.value.trim();
-      tel = f.telefone.value.trim();
-      if (tel.replace(/\D/g, '').length < 10) { toast('Digite o WhatsApp com DDD'); return; }
-      if (f.salvar.checked && !db.contatos.some(c => waNum(c.telefone) === waNum(tel))) {
-        db.contatos.push({ nome: nome || tel, telefone: tel });
-        salvar();
-      }
-    } else {
-      tel = db.contatos[Number(f.dest.value)].telefone;
-    }
-    window.open(`https://wa.me/${waNum(tel)}?text=${encodeURIComponent(textoDia(d, f.valores.checked))}`, '_blank');
-    fechar();
-    render();
-  });
-}
-
 function formContato(i) {
   const c = i != null ? db.contatos[i] : { nome: '', telefone: '' };
   abrir(`${cab(i != null ? 'Editar contato' : 'Novo contato')}
@@ -795,7 +608,7 @@ function importar(arquivo) {
   r.onload = () => {
     try {
       const d = JSON.parse(r.result);
-      if (!Array.isArray(d.agendamentos) || !Array.isArray(d.lancamentos)) throw new Error();
+      if (!Array.isArray(d.lancamentos)) throw new Error();
       if (!confirm('Restaurar este backup? Os dados atuais deste aparelho serão substituídos.')) return;
       db = { ...structuredClone(PADRAO), ...d };
       salvar();
@@ -811,36 +624,8 @@ function importar(arquivo) {
 const acoes = {
   fechar,
   ir: el => ir(el.dataset.view),
-  'novo-ag': el => formAg(null, el.dataset.dia),
   lavagem: el => formLavagem(Number(el.dataset.i)),
   relatorio: el => formRelatorio(el.dataset.dia || hoje()),
-  'ver-ag': el => verAg(el.dataset.id),
-  'editar-ag': el => formAg(db.agendamentos.find(a => a.id === el.dataset.id)),
-  concluir: el => mudarStatus(el.dataset.id, 'concluido', 'Concluído e lançado no caixa'),
-  reabrir: el => mudarStatus(el.dataset.id, 'agendado', 'Voltou para agendado'),
-  'cancelar-ag': el => mudarStatus(el.dataset.id, 'cancelado', 'Agendamento cancelado'),
-  'excluir-ag': el => {
-    if (!confirm('Excluir este agendamento? Se ele já entrou no caixa, o lançamento também será removido.')) return;
-    db.agendamentos = db.agendamentos.filter(a => a.id !== el.dataset.id);
-    db.lancamentos = db.lancamentos.filter(l => l.agendamentoId !== el.dataset.id);
-    salvar(); fechar(); render(); toast('Agendamento excluído');
-  },
-  zap: el => {
-    const a = db.agendamentos.find(x => x.id === el.dataset.id);
-    const tel = waNum(a.telefone);
-    const msg = a.status === 'concluido'
-      ? `Olá, ${a.cliente}! Seu ${a.veiculo || 'veículo'} está pronto aqui no ${NOME}.`
-      : `Olá, ${a.cliente}! Aqui é do ${NOME}. Confirmando seu horário ${diaCurto(a.data).toLowerCase()}${a.hora ? ' às ' + a.hora : ''} para ${a.servico}.`;
-    window.open(`https://wa.me/${tel}?text=${encodeURIComponent(msg)}`, '_blank');
-  },
-  dia: el => { ui.dia = el.dataset.dia; render(); const t = document.querySelector('#main .titulo'); if (t) t.scrollIntoView({ behavior: 'smooth', block: 'start' }); },
-  agmes: el => {
-    const [y, m] = ui.agMes.split('-').map(Number);
-    ui.agMes = iso(new Date(y, m - 1 + Number(el.dataset.n), 1)).slice(0, 7);
-    ui.dia = ui.agMes === hoje().slice(0, 7) ? hoje() : ui.agMes + '-01';
-    render();
-  },
-  'agmes-hoje': () => { ui.agMes = hoje().slice(0, 7); ui.dia = hoje(); render(); },
   mes: el => {
     const [y, m] = ui.mes.split('-').map(Number);
     ui.mes = iso(new Date(y, m - 1 + Number(el.dataset.n), 1)).slice(0, 7);
@@ -853,7 +638,7 @@ const acoes = {
   'ver-lanc': el => {
     const l = db.lancamentos.find(x => x.id === el.dataset.id);
     if (!l) return;
-    if (l.agendamentoId && db.agendamentos.some(a => a.id === l.agendamentoId)) verAg(l.agendamentoId);
+    if (l.servico && l.tipo === 'entrada') formLavagem(null, l);
     else formLanc(l);
   },
   'excluir-lanc': el => {
@@ -870,7 +655,6 @@ const acoes = {
     salvar(); render();
   },
   'lancar-fixo': el => lancarFixo(el.dataset.id),
-  'enviar-dia': el => formEnviar(el.dataset.dia),
   'novo-contato': () => formContato(),
   'editar-contato': el => formContato(Number(el.dataset.i)),
   'excluir-contato': el => {
@@ -891,7 +675,7 @@ const acoes = {
   },
   importar: () => $('#arquivo-backup').click(),
   'apagar-tudo': () => {
-    if (!confirm('Apagar TODOS os agendamentos e lançamentos? Isso não pode ser desfeito.')) return;
+    if (!confirm('Apagar TODOS os lançamentos? Isso não pode ser desfeito.')) return;
     if (!confirm('Tem certeza? Recomendo salvar um backup antes.')) return;
     db = structuredClone(PADRAO);
     salvar(); render(); toast('Dados apagados');
@@ -905,10 +689,7 @@ document.addEventListener('click', e => {
   if (el && acoes[el.dataset.acao]) acoes[el.dataset.acao](el);
 });
 
-$('#fab').addEventListener('click', () => {
-  if (ui.view === 'financeiro') formLanc(null, 'saida');
-  else formAg(null, ui.view === 'agenda' ? ui.dia : hoje());
-});
+$('#fab').addEventListener('click', () => formLanc(null, 'saida'));
 
 $('#arquivo-backup').addEventListener('change', e => {
   if (e.target.files[0]) importar(e.target.files[0]);
