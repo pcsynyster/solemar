@@ -157,7 +157,7 @@ function vInicio() {
       <button data-acao="nova-ent">${ic.up}Lançar entrada</button>
       <button data-acao="nova-sai">${ic.down}Lançar gasto</button>
     </div>
-    <button class="btn cheio rel-btn" data-acao="relatorio" data-mes="${mes}">${ic.doc} Relatório do mês</button>
+    <button class="btn cheio rel-btn" data-acao="relatorio" data-mes="${mes}" data-tipo="dia">${ic.doc} Relatórios</button>
     <h2 class="titulo">Lavagens de hoje</h2>
     ${lavs.length ? `<div class="lista">${lavs.map(cardLav).join('')}</div>` : vazio('Nenhuma lavagem lançada hoje.')}
   `;
@@ -620,7 +620,7 @@ const acoes = {
   fechar,
   ir: el => ir(el.dataset.view),
   lavagem: el => formLavagem(Number(el.dataset.i)),
-  relatorio: el => formRelatorio(el.dataset.mes || hoje().slice(0, 7)),
+  relatorio: el => formRelatorio(el.dataset.mes || hoje().slice(0, 7), el.dataset.tipo || 'mes'),
   mes: el => {
     const [y, m] = ui.mes.split('-').map(Number);
     ui.mes = iso(new Date(y, m - 1 + Number(el.dataset.n), 1)).slice(0, 7);

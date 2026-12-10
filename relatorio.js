@@ -35,8 +35,27 @@ const agrupar = (lista, chave, valor) => {
   return Object.entries(o);
 };
 
-function dadosMes(m) {
-  const lancs = db.lancamentos.filter(l => l.data.startsWith(m)).sort((a, b) => (a.data + (a.hora || '99')).localeCompare(b.data + (b.hora || '99')));
+function periodo(tipo, a, b) {
+  if (tipo === 'mes') {
+    const [y, mm] = a.split('-').map(Number);
+    const ant = iso(new Date(y, mm - 2, 1)).slice(0, 7);
+    return {
+      tipo, ini: `${a}-01`, fim: iso(new Date(y, mm, 0)), chave: a,
+      titulo: 'Relatório mensal', nome: cap(nomeMes(a)), curto: mesNome(a), arquivo: a,
+      ant: { nome: mesNome(ant), ini: `${ant}-01`, fim: iso(new Date(y, mm - 1, 0)) }
+    };
+  }
+  if (tipo === 'dia') {
+    return { tipo, ini: a, fim: a, chave: a, titulo: 'Relatório do dia', nome: cap(dataLonga(deISO(a))), curto: dataBR(a).slice(0, 5), arquivo: a };
+  }
+  const [ini, fim] = a <= b ? [a, b] : [b, a];
+  return { tipo, ini, fim, chave: `${ini}_${fim}`, titulo: 'Relatório do período', nome: `${dataBR(ini)} a ${dataBR(fim)}`, curto: `${dataBR(ini).slice(0, 5)} a ${dataBR(fim).slice(0, 5)}`, arquivo: `${ini}-a-${fim}` };
+}
+
+const noIntervalo = (l, ini, fim) => l.data >= ini && l.data <= fim;
+
+function dadosRel(p) {
+  const lancs = db.lancamentos.filter(l => noIntervalo(l, p.ini, p.fim)).sort((a, b) => (a.data + (a.hora || '99')).localeCompare(b.data + (b.hora || '99')));
   const ent = lancs.filter(l => l.tipo === 'entrada');
   const sai = lancs.filter(l => l.tipo === 'saida');
   const lav = ent.filter(l => l.categoria === 'Serviço');
@@ -50,17 +69,14 @@ function dadosMes(m) {
     else d.s += l.valor;
   });
 
-  const [y, mm] = m.split('-').map(Number);
-  const ant = iso(new Date(y, mm - 2, 1)).slice(0, 7);
-
   return {
-    m, ent, sai, lav, t,
+    p, ent, sai, lav, t,
     porDia: Object.entries(dias).sort((a, b) => a[0].localeCompare(b[0])),
     porServ: agrupar(lav, l => l.servico || l.descricao || 'Serviço', l => l.valor - somaAd(l)).sort((a, b) => b[1].n - a[1].n),
     porAd: agrupar(ads, a => a.descricao || 'Adicional', a => a.valor).sort((a, b) => b[1].v - a[1].v),
     porPag: agrupar(ent, l => l.pagamento || 'Não informado', l => l.valor).sort((a, b) => b[1].v - a[1].v),
     porCat: agrupar(sai, l => l.categoria || 'Outros', l => l.valor).sort((a, b) => b[1].v - a[1].v),
-    ant: { m: ant, ...totais(db.lancamentos.filter(l => l.data.startsWith(ant))) }
+    ant: p.ant ? { ...p.ant, ...totais(db.lancamentos.filter(l => noIntervalo(l, p.ant.ini, p.ant.fim))) } : { e: 0, s: 0, saldo: 0 }
   };
 }
 
@@ -68,12 +84,12 @@ const mesNome = m => cap(nomeMes(m).split(' ')[0]);
 
 function textoRelatorio(r, obs) {
   const diasMov = r.porDia.filter(([, d]) => d.lav).length;
-  const L = [`*Relatório mensal - ${EMPRESA.nome}*`, `*${cap(nomeMes(r.m))}*`, ''];
+  const L = [`*${r.p.titulo} - ${EMPRESA.nome}*`, `*${r.p.nome}*`, ''];
   L.push(`Lavagens: *${r.lav.length}*`);
   L.push(`Entradas: *${brl(r.t.e)}*`);
   L.push(`Saídas: *${brl(r.t.s)}*`);
-  L.push(`Saldo do mês: *${brl(r.t.saldo)}*`);
-  if (diasMov) L.push(`Dias com lavagem: ${diasMov} · média de ${(r.lav.length / diasMov).toFixed(1).replace('.', ',')} por dia`);
+  L.push(`Saldo: *${brl(r.t.saldo)}*`);
+  if (diasMov > 1) L.push(`Dias com lavagem: ${diasMov} · média de ${(r.lav.length / diasMov).toFixed(1).replace('.', ',')} por dia`);
   L.push('');
   const bloco = (t, lista, fmt) => {
     if (!lista.length) return;
@@ -86,7 +102,7 @@ function textoRelatorio(r, obs) {
   bloco('Formas de pagamento', r.porPag, ([k, o]) => `${k}: ${brl(o.v)}`);
   bloco('Saídas por categoria', r.porCat, ([k, o]) => `${k}: ${brl(o.v)}`);
   if (obs) L.push('*Observações*', obs, '');
-  if (r.ant.e || r.ant.s) L.push(`${mesNome(r.ant.m)} (mês anterior): saldo de ${brl(r.ant.saldo)}`);
+  if (r.ant.e || r.ant.s) L.push(`${r.ant.nome} (mês anterior): saldo de ${brl(r.ant.saldo)}`);
   return L.join('\n').trim();
 }
 
@@ -118,16 +134,16 @@ function gerarPDF(r, obs) {
     if (completo) {
       if (logoPDF) pdf.addImage(logoPDF, 'PNG', M, 9, 64, 64 * 312 / 731);
       fonte(17, 'bold', [255, 255, 255]);
-      pdf.text('RELATÓRIO MENSAL', W - M, 19, { align: 'right' });
+      pdf.text(r.p.titulo.toUpperCase(), W - M, 19, { align: 'right' });
       fonte(10.5, 'normal', [200, 226, 250]);
-      pdf.text(cap(nomeMes(r.m)), W - M, 26, { align: 'right' });
+      pdf.text(r.p.nome, W - M, 26, { align: 'right' });
       fonte(9, 'bold', COR.sol);
       pdf.text(EMPRESA.slogan.toUpperCase(), W - M, 34, { align: 'right' });
       y = h + 10;
     } else {
       if (logoPDF) pdf.addImage(logoPDF, 'PNG', M, 4, 28, 28 * 312 / 731);
       fonte(9, 'normal', [200, 226, 250]);
-      pdf.text(`Relatório mensal · ${cap(nomeMes(r.m))}`, W - M, 12, { align: 'right' });
+      pdf.text(`${r.p.titulo} · ${r.p.nome}`, W - M, 12, { align: 'right' });
       y = h + 10;
     }
   }
@@ -200,7 +216,7 @@ function gerarPDF(r, obs) {
     ['Lavagens', String(r.lav.length), COR.navy],
     ['Entradas', reais(r.t.e), VERDE],
     ['Saídas', reais(r.t.s), COR.coral],
-    ['Saldo do mês', reais(r.t.saldo), r.t.saldo < 0 ? COR.coral : COR.azul]
+    [r.p.tipo === 'mes' ? 'Saldo do mês' : 'Saldo', reais(r.t.saldo), r.t.saldo < 0 ? COR.coral : COR.azul]
   ];
   const gap = 4, cw = (CW - gap * 3) / 4;
   cards.forEach(([t, v, c], i) => {
@@ -216,7 +232,7 @@ function gerarPDF(r, obs) {
   y += 29;
 
   const diasMov = r.porDia.filter(([, d]) => d.lav).length;
-  if (diasMov) {
+  if (diasMov && r.p.tipo !== 'dia') {
     const ticket = r.lav.length ? r.lav.reduce((s, l) => s + l.valor, 0) / r.lav.length : 0;
     const itens = [
       ['Dias com lavagem', String(diasMov)],
@@ -239,7 +255,7 @@ function gerarPDF(r, obs) {
       r.porServ.map(([k, o]) => [k, `${o.n}`, reais(o.v)]),
       [`Total · ${r.lav.length} lavagem(ns)`, reais(r.porServ.reduce((s, [, o]) => s + o.v, 0))]
     );
-  } else vazio('Nenhuma lavagem registrada neste mês.');
+  } else vazio('Nenhuma lavagem registrada neste período.');
 
   if (r.porAd.length) {
     secao('Adicionais');
@@ -256,7 +272,7 @@ function gerarPDF(r, obs) {
       [{ t: 'Forma', w: CW - 70 }, { t: 'Qtd.', w: 25, dir: true }, { t: 'Valor', w: 45, dir: true, negrito: true }],
       r.porPag.map(([k, o]) => [k, `${o.n}`, reais(o.v)])
     );
-  } else vazio('Nenhuma entrada neste mês.');
+  } else vazio('Nenhuma entrada neste período.');
 
   secao('Saídas por categoria');
   if (r.porCat.length) {
@@ -265,20 +281,20 @@ function gerarPDF(r, obs) {
       r.porCat.map(([k, o]) => [k, `${o.n}`, reais(o.v)]),
       ['Total de saídas', reais(r.t.s), COR.coral]
     );
-  } else vazio('Nenhuma saída neste mês.');
+  } else vazio('Nenhuma saída neste período.');
 
   espaco(36);
   cor(COR.navy, 'fill'); pdf.roundedRect(M, y, CW, 30, 4, 4, 'F');
   fonte(8.5, 'bold', [160, 196, 230]);
-  pdf.text(`FECHAMENTO DE ${mesNome(r.m).toUpperCase()}`, M + 7, y + 9);
+  pdf.text(`FECHAMENTO ${r.p.tipo === 'mes' ? 'DE ' + r.p.curto.toUpperCase() : r.p.tipo === 'dia' ? 'DO DIA ' + r.p.curto : 'DO PERÍODO'}`, M + 7, y + 9);
   fonte(20, 'bold', [255, 255, 255]);
   pdf.text(reais(r.t.saldo), M + 7, y + 21);
   if (r.ant.e || r.ant.s) {
     const dif = r.t.saldo - r.ant.saldo;
     fonte(8.5, 'bold', [160, 196, 230]);
-    pdf.text(`COMPARADO A ${mesNome(r.ant.m).toUpperCase()}`, M + CW - 7, y + 9, { align: 'right' });
+    pdf.text(`COMPARADO A ${r.ant.nome.toUpperCase()}`, M + CW - 7, y + 9, { align: 'right' });
     fonte(9.5, 'normal', [220, 236, 252]);
-    pdf.text(`Saldo de ${mesNome(r.ant.m).toLowerCase()}: ${reais(r.ant.saldo)}`, M + CW - 7, y + 16, { align: 'right' });
+    pdf.text(`Saldo de ${r.ant.nome.toLowerCase()}: ${reais(r.ant.saldo)}`, M + CW - 7, y + 16, { align: 'right' });
     fonte(13, 'bold', dif >= 0 ? COR.sol : [255, 140, 120]);
     pdf.text(`${dif >= 0 ? '+' : '-'} ${reais(Math.abs(dif))}`, M + CW - 7, y + 24, { align: 'right' });
   } else {
@@ -289,17 +305,17 @@ function gerarPDF(r, obs) {
   }
   y += 38;
 
-  if (r.porDia.length) {
+  if (r.porDia.length > 1) {
     secao('Movimento por dia');
     tabela(
       [{ t: 'Dia', w: CW - 136 }, { t: 'Lavagens', w: 26, dir: true }, { t: 'Entradas', w: 38, dir: true, cor: VERDE }, { t: 'Saídas', w: 36, dir: true, cor: COR.coral }, { t: 'Saldo', w: 36, dir: true, negrito: true }],
       r.porDia.map(([d, o]) => [`${diaMes(d)} · ${['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'][deISO(d).getDay()]}`, `${o.lav}`, o.e ? reais(o.e) : '-', o.s ? reais(o.s) : '-', reais(o.e - o.s)]),
-      ['Saldo do mês', reais(r.t.saldo), r.t.saldo < 0 ? COR.coral : COR.azul]
+      ['Saldo', reais(r.t.saldo), r.t.saldo < 0 ? COR.coral : COR.azul]
     );
   }
 
   if (r.sai.length) {
-    secao('Saídas do mês');
+    secao('Saídas');
     tabela(
       [{ t: 'Data', w: 18 }, { t: 'Descrição', w: CW - 120 }, { t: 'Categoria', w: 32 }, { t: 'Pagamento', w: 28 }, { t: 'Valor', w: 42, dir: true, negrito: true, cor: COR.coral }],
       r.sai.map(l => [diaMes(l.data), l.descricao || l.categoria, l.categoria, (l.pagamento || '-').replace('Cartão de ', ''), reais(l.valor)])
@@ -361,11 +377,23 @@ function mesesDisponiveis(sel) {
   return [...ms].sort().reverse();
 }
 
-function formRelatorio(m) {
+function formRelatorio(m, tipo = 'mes') {
   const cs = db.contatos;
-  abrir(`${cab('Relatório do mês')}
+  const h = hoje();
+  const semanaAtras = iso(new Date(Date.now() - 6 * 864e5));
+  abrir(`${cab('Relatório')}
     <form class="form" id="f-rel">
-      <div class="campo"><label>Mês</label><select name="mes">${mesesDisponiveis(m).map(x => `<option value="${x}" ${x === m ? 'selected' : ''}>${cap(nomeMes(x))}</option>`).join('')}</select></div>
+      <div class="campo"><label>Tipo de relatório</label>
+        <div class="status-pick tipo-pick">
+          ${[['dia', 'Dia'], ['periodo', 'Vários dias'], ['mes', 'Mês']].map(([v, t]) => `<label><input type="radio" name="tipo" value="${v}" ${v === tipo ? 'checked' : ''}><span>${t}</span></label>`).join('')}
+        </div>
+      </div>
+      <div class="campo" id="rel-mes"><label>Mês</label><select name="mes">${mesesDisponiveis(m).map(x => `<option value="${x}" ${x === m ? 'selected' : ''}>${cap(nomeMes(x))}</option>`).join('')}</select></div>
+      <div class="campo" id="rel-dia"><label>Dia</label><input type="date" name="dia" value="${h}" max="${h}"></div>
+      <div class="linha2" id="rel-periodo">
+        <div class="campo"><label>De</label><input type="date" name="de" value="${semanaAtras}" max="${h}"></div>
+        <div class="campo"><label>Até</label><input type="date" name="ate" value="${h}" max="${h}"></div>
+      </div>
       <div class="campo"><label>Formato</label>
         <div class="status-pick formato-pick">
           <label><input type="radio" name="formato" value="pdf" checked><span>${ic.doc} PDF</span></label>
@@ -385,7 +413,7 @@ function formRelatorio(m) {
         </div>
         <label class="check"><input type="checkbox" name="salvar" checked><span>Salvar contato para as próximas vezes</span></label>
       </div>
-      <div class="campo"><label>Observações (opcional)</label><textarea name="obs" placeholder="Ex: Mês de chuva, movimento caiu na segunda quinzena"></textarea></div>
+      <div class="campo"><label>Observações (opcional)</label><textarea name="obs" placeholder="Ex: Choveu à tarde, movimento caiu"></textarea></div>
       <p class="aviso" id="rel-aviso"></p>
       <div class="campo" id="rel-prev-campo"><label>Prévia da mensagem</label><pre class="previa" id="rel-previa"></pre></div>
       <button class="btn zap cheio" type="submit" id="rel-enviar">${ic.zap} Enviar</button>
@@ -394,9 +422,18 @@ function formRelatorio(m) {
 
   const f = $('#f-rel');
   const pdfMode = () => f.formato.value === 'pdf';
+  const per = () => {
+    const t = f.tipo.value;
+    if (t === 'dia') return periodo('dia', f.dia.value || h);
+    if (t === 'periodo') return periodo('periodo', f.de.value || h, f.ate.value || h);
+    return periodo('mes', f.mes.value);
+  };
   const atualizar = () => {
-    const r = dadosMes(f.mes.value);
+    const r = dadosRel(per());
     const mostrar = (sel, v) => { $(sel).style.display = v ? '' : 'none'; };
+    mostrar('#rel-mes', f.tipo.value === 'mes');
+    mostrar('#rel-dia', f.tipo.value === 'dia');
+    mostrar('#rel-periodo', f.tipo.value === 'periodo');
     mostrar('#rel-novo', f.dest.value === 'novo');
     mostrar('#rel-prev-campo', !pdfMode());
     mostrar('#rel-baixar', pdfMode());
@@ -405,7 +442,7 @@ function formRelatorio(m) {
     $('#rel-aviso').textContent = pdfMode()
       ? 'O celular abre a tela de compartilhar: escolha o WhatsApp e a pessoa. Se não abrir, o PDF é baixado e o WhatsApp abre para você anexar.'
       : `${r.lav.length} lavagem(ns) · saldo de ${brl(r.t.saldo)}`;
-    if (pdfMode() && !r.ent.length && !r.sai.length) $('#rel-aviso').textContent = 'Nenhum lançamento neste mês ainda.';
+    if (!r.ent.length && !r.sai.length) $('#rel-aviso').textContent = 'Nenhum lançamento neste período.';
   };
   f.addEventListener('input', atualizar);
   f.addEventListener('change', atualizar);
@@ -423,8 +460,9 @@ function formRelatorio(m) {
   };
 
   const arquivo = () => {
-    const blob = gerarPDF(dadosMes(f.mes.value), f.obs.value.trim());
-    return new File([blob], `relatorio-solemar-${f.mes.value}.pdf`, { type: 'application/pdf' });
+    const p = per();
+    const blob = gerarPDF(dadosRel(p), f.obs.value.trim());
+    return new File([blob], `relatorio-solemar-${p.arquivo}.pdf`, { type: 'application/pdf' });
   };
 
   $('#rel-baixar').addEventListener('click', () => {
@@ -436,25 +474,26 @@ function formRelatorio(m) {
 
   f.addEventListener('submit', async e => {
     e.preventDefault();
-    const dia = f.mes.value;
-    const r = dadosMes(dia);
+    const p = per();
+    const r = dadosRel(p);
+    const enviado = () => { if (p.tipo === 'mes') marcarEnviado(p.chave); };
     const obs = f.obs.value.trim();
 
     if (!pdfMode()) {
       const tel = destino();
       if (!tel) { toast('Digite o WhatsApp com DDD'); return; }
       window.open(`https://wa.me/${waNum(tel)}?text=${encodeURIComponent(textoRelatorio(r, obs))}`, '_blank');
-      marcarEnviado(dia); fechar(); render();
+      enviado(); fechar(); render();
       return;
     }
 
     if (!window.jspdf) { toast('Não foi possível gerar o PDF'); return; }
     const file = arquivo();
-    const legenda = `Relatório de ${nomeMes(dia)} - ${EMPRESA.nome}`;
+    const legenda = `${p.titulo} (${p.nome}) - ${EMPRESA.nome}`;
     if (navigator.canShare && navigator.canShare({ files: [file] })) {
       try {
         await navigator.share({ files: [file], title: legenda, text: legenda });
-        marcarEnviado(dia); fechar(); render(); toast('Relatório enviado');
+        enviado(); fechar(); render(); toast('Relatório enviado');
       } catch (err) {
         if (err.name !== 'AbortError') toast('Não foi possível compartilhar');
       }
@@ -463,7 +502,7 @@ function formRelatorio(m) {
     const tel = destino();
     baixar(file.name, file, 'application/pdf');
     if (tel) window.open(`https://wa.me/${waNum(tel)}?text=${encodeURIComponent(legenda + ' (PDF em anexo)')}`, '_blank');
-    marcarEnviado(dia); fechar(); render();
+    enviado(); fechar(); render();
     toast('PDF baixado. Anexe na conversa do WhatsApp');
   });
 }
