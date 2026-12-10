@@ -33,7 +33,6 @@ const PADRAO = {
     { nome: 'Lavagem grande + aspiração', valor: 0 }
   ],
   contatos: [],
-  config: { fechamento: '18:00' },
   relEnviados: [],
   catSaida: ['Produtos', 'Aluguel', 'Energia', 'Água', 'Internet', 'Funcionário', 'Equipamento', 'Marketing', 'Retirada', 'Outros']
 };
@@ -130,10 +129,13 @@ function vInicio() {
   const semPreco = db.servicos.some(s => !s.valor);
   const pct = t.e + t.s ? (t.e / (t.e + t.s)) * 100 : 0;
 
-  const fimExp = agoraHM() >= (db.config?.fechamento || '18:00') && !db.relEnviados.includes(hoje()) && doMes(mes).some(l => l.data === hoje());
+  const ultimoDia = new Date(agora.getFullYear(), agora.getMonth() + 1, 0).getDate() === agora.getDate();
+  const mesAnt = iso(new Date(agora.getFullYear(), agora.getMonth() - 1, 1)).slice(0, 7);
+  const mesRel = ultimoDia ? mes : agora.getDate() <= 5 ? mesAnt : null;
+  const avisoRel = mesRel && !db.relEnviados.includes(mesRel) && doMes(mesRel).length;
   return `
     <section class="hero"><p class="sub">${dataLonga(agora)}</p><h1>${saud}!</h1></section>
-    ${fimExp ? `<button class="aviso-rel" data-acao="relatorio" data-dia="${hoje()}">${ic.doc}<div><strong>Fim do expediente</strong><span>Envie o relatório de hoje pelo WhatsApp</span></div>${ic.dir}</button>` : ''}
+    ${avisoRel ? `<button class="aviso-rel" data-acao="relatorio" data-mes="${mesRel}">${ic.doc}<div><strong>Fechamento de ${nomeMes(mesRel).split(' ')[0]}</strong><span>Envie o relatório do mês pelo WhatsApp</span></div>${ic.dir}</button>` : ''}
     <div class="stats">
       <div class="stat"><span>Lavagens hoje</span><strong>${lavHoje}</strong><small>${adHoje ? `${brl(adHoje)} em adicionais` : 'Carros lavados'}</small></div>
       <div class="stat ent"><span>Recebido hoje</span><strong>${brl(recHoje)}</strong><small>Entradas do dia</small></div>
@@ -155,7 +157,7 @@ function vInicio() {
       <button data-acao="nova-ent">${ic.up}Lançar entrada</button>
       <button data-acao="nova-sai">${ic.down}Lançar gasto</button>
     </div>
-    <button class="btn cheio rel-btn" data-acao="relatorio" data-dia="${hoje()}">${ic.doc} Relatório do dia</button>
+    <button class="btn cheio rel-btn" data-acao="relatorio" data-mes="${mes}">${ic.doc} Relatório do mês</button>
     <h2 class="titulo">Lavagens de hoje</h2>
     ${lavs.length ? `<div class="lista">${lavs.map(cardLav).join('')}</div>` : vazio('Nenhuma lavagem lançada hoje.')}
   `;
@@ -224,6 +226,7 @@ function vFinanceiro() {
       <button class="btn" data-acao="nova-ent" style="color:var(--verde)">${ic.up} Entrada</button>
       <button class="btn" data-acao="nova-sai" style="color:var(--coral)">${ic.down} Saída</button>
     </div>
+    <button class="btn cheio rel-btn" data-acao="relatorio" data-mes="${ui.mes}">${ic.doc} Enviar relatório de ${nomeMes(ui.mes).split(' ')[0]}</button>
 
     <h2 class="titulo">Gastos fixos do mês <button data-acao="novo-fixo">+ Adicionar</button></h2>
     ${db.fixos.length ? `<div class="fixos">${fixos}</div>` : vazio('Cadastre aluguel, energia, água e outros gastos que se repetem todo mês.', 'novo-fixo', 'Cadastrar gasto fixo')}
@@ -283,14 +286,6 @@ function vAjustes() {
       </div>`).join('') : '<p>Nenhum gasto fixo cadastrado.</p>'}
     </div>
 
-    <h2 class="titulo">Relatório diário</h2>
-    <div class="painel">
-      <div class="painel-item">
-        <div><strong>Fim do expediente</strong><span>A partir deste horário o app lembra de enviar o relatório</span></div>
-        <input type="time" class="hora-in" data-acao-change="fechamento" value="${esc(db.config?.fechamento || '18:00')}">
-      </div>
-    </div>
-
     <h2 class="titulo">Contatos para envio <button data-acao="novo-contato">+ Adicionar</button></h2>
     <div class="painel">
       ${db.contatos.length ? db.contatos.map((c, i) => `<div class="painel-item">
@@ -301,7 +296,7 @@ function vAjustes() {
         </div>
       </div>`).join('') : '<p>Nenhum contato salvo.</p>'}
     </div>
-    <p class="dica">Pessoas que recebem o relatório do dia pelo WhatsApp, como o dono ou sócio.</p>
+    <p class="dica">Pessoas que recebem o relatório do mês pelo WhatsApp, como o dono ou sócio.</p>
 
     <h2 class="titulo">Backup</h2>
     <div class="painel">
@@ -625,7 +620,7 @@ const acoes = {
   fechar,
   ir: el => ir(el.dataset.view),
   lavagem: el => formLavagem(Number(el.dataset.i)),
-  relatorio: el => formRelatorio(el.dataset.dia || hoje()),
+  relatorio: el => formRelatorio(el.dataset.mes || hoje().slice(0, 7)),
   mes: el => {
     const [y, m] = ui.mes.split('-').map(Number);
     ui.mes = iso(new Date(y, m - 1 + Number(el.dataset.n), 1)).slice(0, 7);
@@ -694,14 +689,6 @@ $('#fab').addEventListener('click', () => formLanc(null, 'saida'));
 $('#arquivo-backup').addEventListener('change', e => {
   if (e.target.files[0]) importar(e.target.files[0]);
   e.target.value = '';
-});
-
-document.addEventListener('change', e => {
-  if (e.target.dataset.acaoChange === 'fechamento' && e.target.value) {
-    db.config = { ...db.config, fechamento: e.target.value };
-    salvar();
-    toast('Horário salvo');
-  }
 });
 
 document.addEventListener('keydown', e => { if (e.key === 'Escape') fechar(); });

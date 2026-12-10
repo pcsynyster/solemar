@@ -25,72 +25,69 @@ fetch('icons/logo.png')
   .then(d => { logoPDF = d; })
   .catch(() => {});
 
-function dadosDia(d) {
-  const lancs = db.lancamentos.filter(l => l.data === d).sort((a, b) => (a.hora || '99').localeCompare(b.hora || '99'));
+const agrupar = (lista, chave, valor) => {
+  const o = {};
+  lista.forEach(l => {
+    const k = chave(l);
+    o[k] = o[k] || { n: 0, v: 0 };
+    o[k].n++; o[k].v += valor(l);
+  });
+  return Object.entries(o);
+};
+
+function dadosMes(m) {
+  const lancs = db.lancamentos.filter(l => l.data.startsWith(m)).sort((a, b) => (a.data + (a.hora || '99')).localeCompare(b.data + (b.hora || '99')));
   const ent = lancs.filter(l => l.tipo === 'entrada');
   const sai = lancs.filter(l => l.tipo === 'saida');
   const lav = ent.filter(l => l.categoria === 'Serviço');
   const t = totais(lancs);
+  const ads = ent.flatMap(l => l.adicionais || []);
 
-  const porServ = {};
-  lav.forEach(l => {
-    const k = l.servico || l.descricao || 'Serviço';
-    porServ[k] = porServ[k] || { n: 0, v: 0 };
-    porServ[k].n++; porServ[k].v += l.valor - somaAd(l);
-  });
-  const porAd = {};
-  ent.forEach(l => (l.adicionais || []).forEach(a => {
-    const k = a.descricao || 'Adicional';
-    porAd[k] = porAd[k] || { n: 0, v: 0 };
-    porAd[k].n++; porAd[k].v += a.valor;
-  }));
-  const porPag = {};
-  ent.forEach(l => {
-    const k = l.pagamento || 'Não informado';
-    porPag[k] = porPag[k] || { n: 0, v: 0 };
-    porPag[k].n++; porPag[k].v += l.valor;
+  const dias = {};
+  lancs.forEach(l => {
+    const d = dias[l.data] = dias[l.data] || { lav: 0, e: 0, s: 0 };
+    if (l.tipo === 'entrada') { d.e += l.valor; if (l.categoria === 'Serviço') d.lav++; }
+    else d.s += l.valor;
   });
 
-  const mes = totais(db.lancamentos.filter(l => l.data.startsWith(d.slice(0, 7)) && l.data <= d));
+  const [y, mm] = m.split('-').map(Number);
+  const ant = iso(new Date(y, mm - 2, 1)).slice(0, 7);
 
   return {
-    d, ent, sai, lav, t, mes,
-    porAd: Object.entries(porAd).sort((a, b) => b[1].v - a[1].v),
-    porServ: Object.entries(porServ).sort((a, b) => b[1].n - a[1].n),
-    porPag: Object.entries(porPag).sort((a, b) => b[1].v - a[1].v)
+    m, ent, sai, lav, t,
+    porDia: Object.entries(dias).sort((a, b) => a[0].localeCompare(b[0])),
+    porServ: agrupar(lav, l => l.servico || l.descricao || 'Serviço', l => l.valor - somaAd(l)).sort((a, b) => b[1].n - a[1].n),
+    porAd: agrupar(ads, a => a.descricao || 'Adicional', a => a.valor).sort((a, b) => b[1].v - a[1].v),
+    porPag: agrupar(ent, l => l.pagamento || 'Não informado', l => l.valor).sort((a, b) => b[1].v - a[1].v),
+    porCat: agrupar(sai, l => l.categoria || 'Outros', l => l.valor).sort((a, b) => b[1].v - a[1].v),
+    ant: { m: ant, ...totais(db.lancamentos.filter(l => l.data.startsWith(ant))) }
   };
 }
 
+const mesNome = m => cap(nomeMes(m).split(' ')[0]);
+
 function textoRelatorio(r, obs) {
-  const L = [`*Relatório do dia - ${EMPRESA.nome}*`, `*${dataLonga(deISO(r.d))}*`, ''];
+  const diasMov = r.porDia.filter(([, d]) => d.lav).length;
+  const L = [`*Relatório mensal - ${EMPRESA.nome}*`, `*${cap(nomeMes(r.m))}*`, ''];
   L.push(`Lavagens: *${r.lav.length}*`);
   L.push(`Entradas: *${brl(r.t.e)}*`);
   L.push(`Saídas: *${brl(r.t.s)}*`);
-  L.push(`Saldo do dia: *${brl(r.t.saldo)}*`, '');
-
-  if (r.porServ.length) {
-    L.push('*Lavagens por serviço*');
-    r.porServ.forEach(([k, o]) => L.push(`${k}: ${o.n}x - ${brl(o.v)}`));
+  L.push(`Saldo do mês: *${brl(r.t.saldo)}*`);
+  if (diasMov) L.push(`Dias com lavagem: ${diasMov} · média de ${(r.lav.length / diasMov).toFixed(1).replace('.', ',')} por dia`);
+  L.push('');
+  const bloco = (t, lista, fmt) => {
+    if (!lista.length) return;
+    L.push(`*${t}*`);
+    lista.forEach(x => L.push(fmt(x)));
     L.push('');
-  }
-  if (r.porAd.length) {
-    L.push('*Adicionais*');
-    r.porAd.forEach(([k, o]) => L.push(`${k}: ${o.n}x - ${brl(o.v)}`));
-    L.push('');
-  }
-  if (r.porPag.length) {
-    L.push('*Formas de pagamento*');
-    r.porPag.forEach(([k, o]) => L.push(`${k}: ${brl(o.v)}`));
-    L.push('');
-  }
-  if (r.sai.length) {
-    L.push('*Saídas*');
-    r.sai.forEach(l => L.push(`${l.descricao || l.categoria}: ${brl(l.valor)}`));
-    L.push('');
-  }
+  };
+  bloco('Lavagens por serviço', r.porServ, ([k, o]) => `${k}: ${o.n}x - ${brl(o.v)}`);
+  bloco('Adicionais', r.porAd, ([k, o]) => `${k}: ${o.n}x - ${brl(o.v)}`);
+  bloco('Formas de pagamento', r.porPag, ([k, o]) => `${k}: ${brl(o.v)}`);
+  bloco('Saídas por categoria', r.porCat, ([k, o]) => `${k}: ${brl(o.v)}`);
   if (obs) L.push('*Observações*', obs, '');
-  L.push(`Acumulado de ${nomeMes(r.d.slice(0, 7))}: ${brl(r.mes.saldo)}`);
-  return L.join('\n');
+  if (r.ant.e || r.ant.s) L.push(`${mesNome(r.ant.m)} (mês anterior): saldo de ${brl(r.ant.saldo)}`);
+  return L.join('\n').trim();
 }
 
 function gerarPDF(r, obs) {
@@ -102,6 +99,8 @@ function gerarPDF(r, obs) {
   const cor = (c, tipo = 'text') => tipo === 'text' ? pdf.setTextColor(...c) : tipo === 'fill' ? pdf.setFillColor(...c) : pdf.setDrawColor(...c);
   const fonte = (tam, peso = 'normal', c = COR.txt) => { pdf.setFont('helvetica', peso); pdf.setFontSize(tam); cor(c); };
   const reais = v => brl(v).replace(/ /g, ' ');
+  const diaMes = d => d.split('-').reverse().slice(0, 2).join('/');
+  const VERDE = [0, 150, 70], LIMA = [70, 130, 0];
 
   function faixa(yy, h) {
     const n = 60;
@@ -119,16 +118,16 @@ function gerarPDF(r, obs) {
     if (completo) {
       if (logoPDF) pdf.addImage(logoPDF, 'PNG', M, 9, 64, 64 * 312 / 731);
       fonte(17, 'bold', [255, 255, 255]);
-      pdf.text('RELATÓRIO DO DIA', W - M, 19, { align: 'right' });
+      pdf.text('RELATÓRIO MENSAL', W - M, 19, { align: 'right' });
       fonte(10.5, 'normal', [200, 226, 250]);
-      pdf.text(dataLonga(deISO(r.d)), W - M, 26, { align: 'right' });
+      pdf.text(cap(nomeMes(r.m)), W - M, 26, { align: 'right' });
       fonte(9, 'bold', COR.sol);
       pdf.text(EMPRESA.slogan.toUpperCase(), W - M, 34, { align: 'right' });
       y = h + 10;
     } else {
       if (logoPDF) pdf.addImage(logoPDF, 'PNG', M, 4, 28, 28 * 312 / 731);
       fonte(9, 'normal', [200, 226, 250]);
-      pdf.text(`Relatório do dia · ${dataBR(r.d)}`, W - M, 12, { align: 'right' });
+      pdf.text(`Relatório mensal · ${cap(nomeMes(r.m))}`, W - M, 12, { align: 'right' });
       y = h + 10;
     }
   }
@@ -138,7 +137,7 @@ function gerarPDF(r, obs) {
   }
 
   function secao(t) {
-    espaco(16);
+    espaco(34);
     cor(COR.azul, 'fill'); pdf.roundedRect(M, y - 3.6, 1.6, 5, 0.8, 0.8, 'F');
     fonte(11.5, 'bold', COR.navy);
     pdf.text(t, M + 4, y);
@@ -199,9 +198,9 @@ function gerarPDF(r, obs) {
 
   const cards = [
     ['Lavagens', String(r.lav.length), COR.navy],
-    ['Entradas', reais(r.t.e), [0, 150, 70]],
+    ['Entradas', reais(r.t.e), VERDE],
     ['Saídas', reais(r.t.s), COR.coral],
-    ['Saldo do dia', reais(r.t.saldo), r.t.saldo < 0 ? COR.coral : COR.azul]
+    ['Saldo do mês', reais(r.t.saldo), r.t.saldo < 0 ? COR.coral : COR.azul]
   ];
   const gap = 4, cw = (CW - gap * 3) / 4;
   cards.forEach(([t, v, c], i) => {
@@ -214,7 +213,24 @@ function gerarPDF(r, obs) {
     while (pdf.getTextWidth(v) > cw - 8 && tam > 9) { tam -= 0.5; pdf.setFontSize(tam); }
     pdf.text(v, x + 4, y + 17);
   });
-  y += 32;
+  y += 29;
+
+  const diasMov = r.porDia.filter(([, d]) => d.lav).length;
+  if (diasMov) {
+    const ticket = r.lav.length ? r.lav.reduce((s, l) => s + l.valor, 0) / r.lav.length : 0;
+    const itens = [
+      ['Dias com lavagem', String(diasMov)],
+      ['Média por dia', `${(r.lav.length / diasMov).toFixed(1).replace('.', ',')} lavagens`],
+      ['Ticket médio', reais(ticket)],
+      ['Adicionais', reais(r.porAd.reduce((s, [, o]) => s + o.v, 0))]
+    ];
+    itens.forEach(([t, v], i) => {
+      const x = M + i * (cw + gap);
+      fonte(7.5, 'bold', COR.sub); pdf.text(t.toUpperCase(), x + 4, y);
+      fonte(10.5, 'bold', COR.navy); pdf.text(v, x + 4, y + 5.5);
+    });
+    y += 15;
+  } else y += 4;
 
   secao('Lavagens por serviço');
   if (r.porServ.length) {
@@ -223,14 +239,14 @@ function gerarPDF(r, obs) {
       r.porServ.map(([k, o]) => [k, `${o.n}`, reais(o.v)]),
       [`Total · ${r.lav.length} lavagem(ns)`, reais(r.porServ.reduce((s, [, o]) => s + o.v, 0))]
     );
-  } else vazio('Nenhuma lavagem registrada neste dia.');
+  } else vazio('Nenhuma lavagem registrada neste mês.');
 
   if (r.porAd.length) {
     secao('Adicionais');
     tabela(
-      [{ t: 'Adicional', w: CW - 70 }, { t: 'Qtd.', w: 25, dir: true }, { t: 'Total', w: 45, dir: true, negrito: true, cor: [70, 130, 0] }],
+      [{ t: 'Adicional', w: CW - 70 }, { t: 'Qtd.', w: 25, dir: true }, { t: 'Total', w: 45, dir: true, negrito: true, cor: LIMA }],
       r.porAd.map(([k, o]) => [k, `${o.n}`, reais(o.v)]),
-      ['Total de adicionais', reais(r.porAd.reduce((s, [, o]) => s + o.v, 0)), [70, 130, 0]]
+      ['Total de adicionais', reais(r.porAd.reduce((s, [, o]) => s + o.v, 0)), LIMA]
     );
   }
 
@@ -240,31 +256,71 @@ function gerarPDF(r, obs) {
       [{ t: 'Forma', w: CW - 70 }, { t: 'Qtd.', w: 25, dir: true }, { t: 'Valor', w: 45, dir: true, negrito: true }],
       r.porPag.map(([k, o]) => [k, `${o.n}`, reais(o.v)])
     );
-  } else vazio('Nenhuma entrada neste dia.');
+  } else vazio('Nenhuma entrada neste mês.');
 
-  secao('Entradas do dia');
-  if (r.ent.length) {
+  secao('Saídas por categoria');
+  if (r.porCat.length) {
     tabela(
-      [{ t: 'Hora', w: 15 }, { t: 'Serviço', w: CW - 121 }, { t: 'Veículo / Placa', w: 52 }, { t: 'Pagamento', w: 28 }, { t: 'Valor', w: 26, dir: true, negrito: true, cor: [0, 150, 70] }],
+      [{ t: 'Categoria', w: CW - 70 }, { t: 'Qtd.', w: 25, dir: true }, { t: 'Total', w: 45, dir: true, negrito: true, cor: COR.coral }],
+      r.porCat.map(([k, o]) => [k, `${o.n}`, reais(o.v)]),
+      ['Total de saídas', reais(r.t.s), COR.coral]
+    );
+  } else vazio('Nenhuma saída neste mês.');
+
+  espaco(36);
+  cor(COR.navy, 'fill'); pdf.roundedRect(M, y, CW, 30, 4, 4, 'F');
+  fonte(8.5, 'bold', [160, 196, 230]);
+  pdf.text(`FECHAMENTO DE ${mesNome(r.m).toUpperCase()}`, M + 7, y + 9);
+  fonte(20, 'bold', [255, 255, 255]);
+  pdf.text(reais(r.t.saldo), M + 7, y + 21);
+  if (r.ant.e || r.ant.s) {
+    const dif = r.t.saldo - r.ant.saldo;
+    fonte(8.5, 'bold', [160, 196, 230]);
+    pdf.text(`COMPARADO A ${mesNome(r.ant.m).toUpperCase()}`, M + CW - 7, y + 9, { align: 'right' });
+    fonte(9.5, 'normal', [220, 236, 252]);
+    pdf.text(`Saldo de ${mesNome(r.ant.m).toLowerCase()}: ${reais(r.ant.saldo)}`, M + CW - 7, y + 16, { align: 'right' });
+    fonte(13, 'bold', dif >= 0 ? COR.sol : [255, 140, 120]);
+    pdf.text(`${dif >= 0 ? '+' : '-'} ${reais(Math.abs(dif))}`, M + CW - 7, y + 24, { align: 'right' });
+  } else {
+    fonte(9.5, 'normal', [220, 236, 252]);
+    pdf.text(`Entradas ${reais(r.t.e)}   ·   Saídas ${reais(r.t.s)}`, M + CW - 7, y + 16, { align: 'right' });
+    fonte(13, 'bold', COR.sol);
+    pdf.text(`${r.lav.length} lavagem(ns)`, M + CW - 7, y + 24, { align: 'right' });
+  }
+  y += 38;
+
+  if (r.porDia.length) {
+    secao('Movimento por dia');
+    tabela(
+      [{ t: 'Dia', w: CW - 136 }, { t: 'Lavagens', w: 26, dir: true }, { t: 'Entradas', w: 38, dir: true, cor: VERDE }, { t: 'Saídas', w: 36, dir: true, cor: COR.coral }, { t: 'Saldo', w: 36, dir: true, negrito: true }],
+      r.porDia.map(([d, o]) => [`${diaMes(d)} · ${['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'][deISO(d).getDay()]}`, `${o.lav}`, o.e ? reais(o.e) : '-', o.s ? reais(o.s) : '-', reais(o.e - o.s)]),
+      ['Saldo do mês', reais(r.t.saldo), r.t.saldo < 0 ? COR.coral : COR.azul]
+    );
+  }
+
+  if (r.sai.length) {
+    secao('Saídas do mês');
+    tabela(
+      [{ t: 'Data', w: 18 }, { t: 'Descrição', w: CW - 120 }, { t: 'Categoria', w: 32 }, { t: 'Pagamento', w: 28 }, { t: 'Valor', w: 42, dir: true, negrito: true, cor: COR.coral }],
+      r.sai.map(l => [diaMes(l.data), l.descricao || l.categoria, l.categoria, (l.pagamento || '-').replace('Cartão de ', ''), reais(l.valor)])
+    );
+  }
+
+  if (r.ent.length) {
+    secao('Detalhamento das entradas');
+    tabela(
+      [{ t: 'Data', w: 15 }, { t: 'Hora', w: 14 }, { t: 'Serviço', w: CW - 129 }, { t: 'Veículo / Placa', w: 46 }, { t: 'Pagamento', w: 24 }, { t: 'Valor', w: 30, dir: true, negrito: true, cor: VERDE }],
       r.ent.map(l => [
-        l.hora || '--:--',
+        diaMes(l.data),
+        l.hora || '-',
         l.servico ? l.servico + (l.adicionais || []).map(a => ' + ' + a.descricao).join('') : (l.descricao || l.categoria),
         [l.veiculo, l.placa].filter(Boolean).join(' · ') || '-',
         (l.pagamento || '-').replace('Cartão de ', ''),
         reais(l.valor)
       ]),
-      ['Total de entradas', reais(r.t.e), [0, 150, 70]]
+      ['Total de entradas', reais(r.t.e), VERDE]
     );
-  } else vazio('Nenhuma entrada neste dia.');
-
-  secao('Saídas do dia');
-  if (r.sai.length) {
-    tabela(
-      [{ t: 'Hora', w: 18 }, { t: 'Descrição', w: CW - 120 }, { t: 'Categoria', w: 34 }, { t: 'Pagamento', w: 32 }, { t: 'Valor', w: 36, dir: true, negrito: true, cor: COR.coral }],
-      r.sai.map(l => [l.hora || '--:--', l.descricao || l.categoria, l.categoria, l.pagamento || '-', reais(l.valor)]),
-      ['Total de saídas', reais(r.t.s), COR.coral]
-    );
-  } else vazio('Nenhuma saída neste dia.');
+  }
 
   if (obs) {
     secao('Observações');
@@ -278,19 +334,6 @@ function gerarPDF(r, obs) {
     y += h + 8;
   }
 
-  espaco(36);
-  cor(COR.navy, 'fill'); pdf.roundedRect(M, y, CW, 30, 4, 4, 'F');
-  fonte(8.5, 'bold', [160, 196, 230]);
-  pdf.text('FECHAMENTO DO DIA', M + 7, y + 9);
-  fonte(20, 'bold', [255, 255, 255]);
-  pdf.text(reais(r.t.saldo), M + 7, y + 21);
-  fonte(8.5, 'bold', [160, 196, 230]);
-  pdf.text(`ACUMULADO DE ${nomeMes(r.d.slice(0, 7)).toUpperCase()}`, M + CW - 7, y + 9, { align: 'right' });
-  fonte(9.5, 'normal', [220, 236, 252]);
-  pdf.text(`Entradas ${reais(r.mes.e)}   ·   Saídas ${reais(r.mes.s)}`, M + CW - 7, y + 16, { align: 'right' });
-  fonte(13, 'bold', COR.sol);
-  pdf.text(`Saldo ${reais(r.mes.saldo)}`, M + CW - 7, y + 24, { align: 'right' });
-  y += 38;
 
   const total = pdf.getNumberOfPages();
   const agora = new Date();
@@ -305,17 +348,24 @@ function gerarPDF(r, obs) {
   return pdf.output('blob');
 }
 
-function marcarEnviado(d) {
-  if (!db.relEnviados.includes(d)) db.relEnviados.push(d);
-  db.relEnviados = db.relEnviados.slice(-60);
+function marcarEnviado(m) {
+  if (!db.relEnviados.includes(m)) db.relEnviados.push(m);
+  db.relEnviados = db.relEnviados.filter(x => x.length === 7).slice(-24);
   salvar();
 }
 
-function formRelatorio(d) {
+function mesesDisponiveis(sel) {
+  const ms = new Set(db.lancamentos.map(l => l.data.slice(0, 7)));
+  ms.add(hoje().slice(0, 7));
+  ms.add(sel);
+  return [...ms].sort().reverse();
+}
+
+function formRelatorio(m) {
   const cs = db.contatos;
-  abrir(`${cab('Relatório do dia')}
+  abrir(`${cab('Relatório do mês')}
     <form class="form" id="f-rel">
-      <div class="campo"><label>Dia</label><input type="date" name="data" value="${d}" max="${hoje()}" required></div>
+      <div class="campo"><label>Mês</label><select name="mes">${mesesDisponiveis(m).map(x => `<option value="${x}" ${x === m ? 'selected' : ''}>${cap(nomeMes(x))}</option>`).join('')}</select></div>
       <div class="campo"><label>Formato</label>
         <div class="status-pick formato-pick">
           <label><input type="radio" name="formato" value="pdf" checked><span>${ic.doc} PDF</span></label>
@@ -335,7 +385,7 @@ function formRelatorio(d) {
         </div>
         <label class="check"><input type="checkbox" name="salvar" checked><span>Salvar contato para as próximas vezes</span></label>
       </div>
-      <div class="campo"><label>Observações (opcional)</label><textarea name="obs" placeholder="Ex: Faltou energia à tarde, comprar mais shampoo"></textarea></div>
+      <div class="campo"><label>Observações (opcional)</label><textarea name="obs" placeholder="Ex: Mês de chuva, movimento caiu na segunda quinzena"></textarea></div>
       <p class="aviso" id="rel-aviso"></p>
       <div class="campo" id="rel-prev-campo"><label>Prévia da mensagem</label><pre class="previa" id="rel-previa"></pre></div>
       <button class="btn zap cheio" type="submit" id="rel-enviar">${ic.zap} Enviar</button>
@@ -345,7 +395,7 @@ function formRelatorio(d) {
   const f = $('#f-rel');
   const pdfMode = () => f.formato.value === 'pdf';
   const atualizar = () => {
-    const r = dadosDia(f.data.value || hoje());
+    const r = dadosMes(f.mes.value);
     const mostrar = (sel, v) => { $(sel).style.display = v ? '' : 'none'; };
     mostrar('#rel-novo', f.dest.value === 'novo');
     mostrar('#rel-prev-campo', !pdfMode());
@@ -355,6 +405,7 @@ function formRelatorio(d) {
     $('#rel-aviso').textContent = pdfMode()
       ? 'O celular abre a tela de compartilhar: escolha o WhatsApp e a pessoa. Se não abrir, o PDF é baixado e o WhatsApp abre para você anexar.'
       : `${r.lav.length} lavagem(ns) · saldo de ${brl(r.t.saldo)}`;
+    if (pdfMode() && !r.ent.length && !r.sai.length) $('#rel-aviso').textContent = 'Nenhum lançamento neste mês ainda.';
   };
   f.addEventListener('input', atualizar);
   f.addEventListener('change', atualizar);
@@ -372,9 +423,8 @@ function formRelatorio(d) {
   };
 
   const arquivo = () => {
-    const dia = f.data.value || hoje();
-    const blob = gerarPDF(dadosDia(dia), f.obs.value.trim());
-    return new File([blob], `relatorio-solemar-${dia}.pdf`, { type: 'application/pdf' });
+    const blob = gerarPDF(dadosMes(f.mes.value), f.obs.value.trim());
+    return new File([blob], `relatorio-solemar-${f.mes.value}.pdf`, { type: 'application/pdf' });
   };
 
   $('#rel-baixar').addEventListener('click', () => {
@@ -386,8 +436,8 @@ function formRelatorio(d) {
 
   f.addEventListener('submit', async e => {
     e.preventDefault();
-    const dia = f.data.value || hoje();
-    const r = dadosDia(dia);
+    const dia = f.mes.value;
+    const r = dadosMes(dia);
     const obs = f.obs.value.trim();
 
     if (!pdfMode()) {
@@ -400,7 +450,7 @@ function formRelatorio(d) {
 
     if (!window.jspdf) { toast('Não foi possível gerar o PDF'); return; }
     const file = arquivo();
-    const legenda = `Relatório do dia ${dataBR(dia)} - ${EMPRESA.nome}`;
+    const legenda = `Relatório de ${nomeMes(dia)} - ${EMPRESA.nome}`;
     if (navigator.canShare && navigator.canShare({ files: [file] })) {
       try {
         await navigator.share({ files: [file], title: legenda, text: legenda });
