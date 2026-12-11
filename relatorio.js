@@ -74,7 +74,7 @@ function dadosRel(p) {
     porDia: Object.entries(dias).sort((a, b) => a[0].localeCompare(b[0])),
     porServ: agrupar(lav, l => l.servico || l.descricao || 'Serviço', l => l.valor - somaAd(l)).sort((a, b) => b[1].n - a[1].n),
     porAd: agrupar(ads, a => a.descricao || 'Adicional', a => a.valor).sort((a, b) => b[1].v - a[1].v),
-    porPag: agrupar(ent, l => l.pagamento || 'Não informado', l => l.valor).sort((a, b) => b[1].v - a[1].v),
+    porPag: agrupar(ent.flatMap(l => l.pagamentos?.length ? l.pagamentos : [{ forma: l.pagamento || 'Não informado', valor: l.valor }]), x => x.forma, x => x.valor).sort((a, b) => b[1].v - a[1].v),
     porCat: agrupar(sai, l => l.categoria || 'Outros', l => l.valor).sort((a, b) => b[1].v - a[1].v),
     ant: p.ant ? { ...p.ant, ...totais(db.lancamentos.filter(l => noIntervalo(l, p.ant.ini, p.ant.fim))) } : { e: 0, s: 0, saldo: 0 }
   };
@@ -331,7 +331,7 @@ function gerarPDF(r, obs) {
         l.hora || '-',
         l.servico ? l.servico + (l.adicionais || []).map(a => ' + ' + a.descricao).join('') : (l.descricao || l.categoria),
         [l.veiculo, l.placa].filter(Boolean).join(' · ') || '-',
-        (l.pagamento || '-').replace('Cartão de ', ''),
+        (l.pagamento || '-').replace(/Cartão de /g, ''),
         reais(l.valor)
       ]),
       ['Total de entradas', reais(r.t.e), VERDE]

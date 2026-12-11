@@ -411,6 +411,12 @@ function formLavagem(i, l) {
   if (!s) return;
   const ads = n ? [] : (l.adicionais || []);
   const pagSel = n ? PAGAMENTOS[0] : l.pagamento;
+  const divs = n ? [] : (l.pagamentos || []);
+  const linhaPag = (pg = { forma: '', valor: 0 }) => `<div class="pag-linha">
+      <select name="pg-forma">${PAGAMENTOS.map(x => `<option ${x === pg.forma ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>
+      <div class="valor-in"><span>R$</span><input name="pg-valor" inputmode="decimal" value="${fmtNum(pg.valor)}" placeholder="0,00"></div>
+      <button type="button" class="icone-btn" data-pg-remover aria-label="Remover forma">${ic.x}</button>
+    </div>`;
   const linhaAd = (a = { descricao: '', valor: 0 }) => `<div class="ad-linha">
       <input name="ad-desc" list="dl-ad" value="${esc(a.descricao)}" placeholder="Ex: Lavar caçamba" autocomplete="off">
       <div class="valor-in"><span>R$</span><input name="ad-valor" inputmode="decimal" value="${fmtNum(a.valor)}" placeholder="0,00"></div>
@@ -426,7 +432,13 @@ function formLavagem(i, l) {
       </div>
       <div class="total-lav"><span>Total</span><strong id="lav-total">${brl(0)}</strong></div>
       <div class="campo"><label>Pagamento</label>
-        <div class="status-pick pag">${PAGAMENTOS.map(p => `<label><input type="radio" name="pagamento" value="${esc(p)}" ${p === pagSel ? 'checked' : ''}><span>${esc(p)}</span></label>`).join('')}</div>
+        <div class="status-pick pag" id="pg-unico">${PAGAMENTOS.map(p => `<label><input type="radio" name="pagamento" value="${esc(p)}" ${p === pagSel || (divs.length && p === PAGAMENTOS[0]) ? 'checked' : ''}><span>${esc(p)}</span></label>`).join('')}</div>
+        <div id="pg-div">
+          <div id="pgs">${divs.map(linhaPag).join('')}</div>
+          <button type="button" class="btn cheio ad-add" id="pg-add">${ic.mais} Outra forma</button>
+          <p class="pg-status" id="pg-status"></p>
+        </div>
+        <button type="button" class="pg-toggle" id="pg-toggle"></button>
       </div>
       <div class="linha2">
         <div class="campo"><label>Veículo (opcional)</label><input name="veiculo" value="${esc(n ? '' : l.veiculo)}" placeholder="Ex: Gol branco"></div>
@@ -460,8 +472,64 @@ function formLavagem(i, l) {
     const v = e.target.closest('.ad-linha').querySelector('[name=ad-valor]');
     if (usado && !num(v.value)) { v.value = fmtNum(usado.valor); somar(); }
   });
-  f.addEventListener('input', somar);
+  const pgs = $('#pgs');
+  let dividir = divs.length > 1;
+  const lerPgs = () => [...pgs.querySelectorAll('.pag-linha')]
+    .map(r => ({ forma: r.querySelector('[name=pg-forma]').value, valor: num(r.querySelector('[name=pg-valor]').value) }));
+  const totalLav = () => num(f.valor.value) + lerAds().reduce((t, a) => t + a.valor, 0);
+  const statusPg = () => {
+    if (!dividir) return;
+    const dif = Math.round((totalLav() - lerPgs().reduce((t, x) => t + x.valor, 0)) * 100) / 100;
+    const st = $('#pg-status');
+    st.className = 'pg-status ' + (dif === 0 ? 'ok' : 'falta');
+    st.textContent = dif === 0 ? 'Pagamento fechado certinho' : dif > 0 ? `Falta ${brl(dif)}` : `Passou ${brl(-dif)} do total`;
+  };
+  const modoPg = () => {
+    $('#pg-unico').style.display = dividir ? 'none' : '';
+    $('#pg-div').style.display = dividir ? '' : 'none';
+    $('#pg-toggle').textContent = dividir ? 'Usar uma forma só' : 'Dividir em duas ou mais formas';
+    statusPg();
+  };
+  $('#pg-toggle').addEventListener('click', () => {
+    dividir = !dividir;
+    if (dividir && !pgs.children.length) {
+      const prim = f.pagamento.value;
+      const seg = PAGAMENTOS.find(x => x !== prim && x !== 'A receber');
+      pgs.insertAdjacentHTML('beforeend', linhaPag({ forma: prim, valor: 0 }) + linhaPag({ forma: seg, valor: 0 }));
+      pgs.querySelector('[name=pg-valor]').focus();
+    }
+    modoPg();
+  });
+  $('#pg-add').addEventListener('click', () => {
+    const usadas = lerPgs().map(x => x.forma);
+    const falta = Math.max(0, totalLav() - lerPgs().reduce((t, x) => t + x.valor, 0));
+    pgs.insertAdjacentHTML('beforeend', linhaPag({ forma: PAGAMENTOS.find(x => !usadas.includes(x)) || PAGAMENTOS[0], valor: falta }));
+    statusPg();
+  });
+  pgs.addEventListener('click', e => {
+    const b = e.target.closest('[data-pg-remover]');
+    if (!b) return;
+    b.closest('.pag-linha').remove();
+    if (pgs.children.length < 2) {
+      const resto = lerPgs()[0];
+      if (resto) f.querySelector(`[name=pagamento][value="${resto.forma}"]`).checked = true;
+      pgs.innerHTML = '';
+      dividir = false;
+    }
+    modoPg();
+  });
+  pgs.addEventListener('input', e => {
+    if (e.target.name !== 'pg-valor') return;
+    const linhas = [...pgs.querySelectorAll('[name=pg-valor]')];
+    if (linhas.length === 2) {
+      const outro = linhas.find(x => x !== e.target);
+      outro.value = fmtNum(Math.max(0, totalLav() - num(e.target.value)));
+    }
+  });
+
+  f.addEventListener('input', () => { somar(); statusPg(); });
   somar();
+  modoPg();
   if (n && !s.valor) setTimeout(() => f.valor.focus(), 320);
 
   f.addEventListener('submit', e => {
@@ -471,6 +539,16 @@ function formLavagem(i, l) {
     if (adicionais.some(a => !a.valor)) { toast('Informe o valor do adicional'); return; }
     const total = base + adicionais.reduce((t, a) => t + a.valor, 0);
     if (!total) { toast('Informe o valor'); return; }
+    let pagamentos = null;
+    if (dividir) {
+      pagamentos = lerPgs().filter(x => x.valor > 0);
+      const soma = pagamentos.reduce((t, x) => t + x.valor, 0);
+      if (Math.abs(soma - total) > 0.009) { toast(soma < total ? `Falta ${brl(total - soma)} no pagamento` : 'Os pagamentos passaram do total'); return; }
+      const ag = {};
+      pagamentos.forEach(x => { ag[x.forma] = (ag[x.forma] || 0) + x.valor; });
+      pagamentos = Object.entries(ag).map(([forma, valor]) => ({ forma, valor }));
+      if (pagamentos.length < 2) { f.querySelector(`[name=pagamento][value="${pagamentos[0].forma}"]`).checked = true; pagamentos = null; }
+    }
     const veiculo = f.veiculo.value.trim();
     const placa = f.placa.value.trim().toUpperCase().replace(/[^A-Z0-9-]/g, '');
     const novo = {
@@ -487,8 +565,10 @@ function formLavagem(i, l) {
       cliente: f.cliente.value.trim(),
       adicionais,
       valor: total,
-      pagamento: f.pagamento.value
+      pagamento: pagamentos ? pagamentos.map(x => x.forma).join(' + ') : f.pagamento.value,
+      pagamentos: pagamentos || undefined
     };
+    if (!pagamentos) delete novo.pagamentos;
     const k = db.lancamentos.findIndex(x => x.id === novo.id);
     if (k >= 0) db.lancamentos[k] = novo; else db.lancamentos.push(novo);
     salvar();

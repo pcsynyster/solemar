@@ -5,6 +5,7 @@ Lavagens e controle de caixa do Lava-Rápido Sol & Mar (Parnamirim-RN).
 - Lavagem rápida: lavagem pequena simples, pequena + aspiração, grande simples e grande + aspiração, lançadas direto no caixa
 - Adicionais em cada lavagem (ex: lavar caçamba), com descrição e valor
 - Veículo, placa e cliente opcionais
+- Pagamento dividido em duas ou mais formas (ex: parte em dinheiro e parte no Pix)
 - Planilha mensal de entradas e saídas, com exportação em CSV
 - Resumo das lavagens e dos adicionais do mês
 - Relatório do dia, de vários dias ou do mês, enviado pelo WhatsApp em texto ou em PDF com a logo, e aviso no fechamento do mês

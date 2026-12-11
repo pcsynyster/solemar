@@ -374,3 +374,10 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 .placa-in { text-transform: uppercase; letter-spacing: 1px; }
 .ag.lav::before { background: var(--azul); }
 .tipo-pick { grid-template-columns: repeat(3, 1fr); }
+
+.pag-linha { display: grid; grid-template-columns: 1fr 112px 40px; gap: 6px; align-items: center; margin-bottom: 8px; }
+.pag-linha select { width: 100%; }
+.pg-toggle { margin-top: 10px; padding: 4px 0; color: var(--azul); font-size: 14px; font-weight: 600; text-align: left; }
+.pg-status { margin-top: 8px; font-size: 14px; font-weight: 650; }
+.pg-status.ok { color: var(--verde); }
+.pg-status.falta { color: var(--sol); }

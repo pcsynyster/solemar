@@ -1,4 +1,4 @@
-const CACHE = 'solemar-gestao-v5';
+const CACHE = 'solemar-gestao-v6';
 const ARQUIVOS = [
   './',
   'index.html',
